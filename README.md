@@ -11,10 +11,10 @@ All image processing runs in the browser. Pindo does not upload source images to
 ## Features
 
 - **Image to pattern** — Convert photos, illustrations, or pixel art into bead charts.
-- **Pattern recognition** — Recognize unlabeled charts with or without a visible grid.
-- **Color-code highlighting** — Inspect and highlight individual bead colors in a chart.
+- **Pattern recognition** — Recognize bead charts (with or without printed color codes/grids) via Oklab text-resistant cell sampling, gentle white-balance normalization, and adaptive Oklab clustering.
+- **Color-code highlighting** — Inspect and highlight individual bead colors in a chart across all 8 brands.
 - **Eight brand palettes** — MARD, Hama, Perler, Artkal S, COCO, Manman, Panpan, and Mixiaowo.
-- **Flexible rendering** — Choose a creative mode, dithering strategy, palette limit, and image adjustments.
+- **Perceptual color engine** — Two-stage Oklab + exact CIEDE2000 matching, linear-RGB Floyd-Steinberg / Atkinson / 4×4 Bayer dithering, and Oklab minimum-error palette limiting that preserves vivid accents.
 - **Palette filters** — Include or exclude color series and individual color codes.
 - **Bead-based sizing** — Set width and height in beads and optionally lock the aspect ratio.
 - **Usage statistics** — View the required color codes and bead quantities.
