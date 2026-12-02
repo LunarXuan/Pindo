@@ -166,7 +166,7 @@ npm run android:sync
 npm run android:open
 ```
 
-See [ANDROID.md](ANDROID.md) for signing and release instructions. Keep keystore files such as `pindo-release.jks` local and never commit them.
+See [ANDROID.md](ANDROID.md) for signing and release instructions. Keep Android keystore files (`*.jks`) local and never commit them.
 
 ---
 

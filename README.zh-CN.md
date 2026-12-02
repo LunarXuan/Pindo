@@ -166,7 +166,7 @@ npm run android:sync
 npm run android:open
 ```
 
-详细步骤见 [ANDROID.md](ANDROID.md)。Android 签名密钥（如 `pindo-release.jks`）属于敏感文件，请仅保存在本地，切勿提交到仓库。
+详细步骤见 [ANDROID.md](ANDROID.md)。Android 签名密钥（`*.jks`）属于敏感文件，请仅保存在本地，切勿提交到仓库。
 
 ---
 
