@@ -1,114 +1,209 @@
-**English** | [简体中文](README.zh-CN.md)
+<div align="center">
 
-# Pindo — Fuse Bead Pattern Generator
+<img src="docs/images/hero-banner.jpg" alt="Pindo — Fuse Bead Pattern Studio" width="100%" />
 
-Pindo is a local-first tool for turning photos, illustrations, and pixel art into numbered fuse-bead patterns. It can also recognize existing unlabeled bead charts and add grid, color-code, and usage information.
+<h1>Pindo — Fuse Bead Pattern Studio</h1>
 
-All image processing runs in the browser. Pindo does not upload source images to an application server.
+<p>
+  <strong>Local-first fuse-bead pattern generator, chart recognizer, and color-code highlighter powered by an Oklab + CIEDE2000 perceptual color engine.</strong>
+</p>
 
-[Try Pindo online](https://pindo-eight.vercel.app)
+<p>
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-## Features
+<p>
+  <a href="https://pindo-eight.vercel.app"><img src="https://img.shields.io/badge/Live%20Demo-Vercel-ec4899?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://github.com/LunarXuan/Pindo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LunarXuan/Pindo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2563eb?style=flat-square" alt="License GPL-3.0-only" /></a>
+  <img src="https://img.shields.io/badge/Next.js-16%20Static-111827?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+  <img src="https://img.shields.io/badge/Privacy-100%25%20Local--First-10b981?style=flat-square" alt="100% Local-First" />
+</p>
 
-- **Image to pattern** — Convert photos, illustrations, or pixel art into bead charts.
-- **Pattern recognition** — Recognize bead charts (with or without printed color codes/grids) via Oklab text-resistant cell sampling, gentle white-balance normalization, and adaptive Oklab clustering.
-- **Color-code highlighting** — Inspect and highlight individual bead colors in a chart across all 8 brands.
-- **Eight brand palettes** — MARD, Hama, Perler, Artkal S, COCO, Manman, Panpan, and Mixiaowo.
-- **Perceptual color engine** — Two-stage Oklab + exact CIEDE2000 matching, linear-RGB Floyd-Steinberg / Atkinson / 4×4 Bayer dithering, and Oklab minimum-error palette limiting that preserves vivid accents.
-- **Palette filters** — Include or exclude color series and individual color codes.
-- **Bead-based sizing** — Set width and height in beads and optionally lock the aspect ratio.
-- **Usage statistics** — View the required color codes and bead quantities.
-- **PNG export** — Save a chart with its grid, color codes, and usage legend.
-- **Bilingual UI** — Simplified Chinese and English.
-- **Local and portable** — Static web build, PWA assets, Windows launcher, and a Capacitor Android path.
+<p>
+  <a href="https://pindo-eight.vercel.app"><strong>Try Online</strong></a> ·
+  <a href="#visual-showcase">Showcase</a> ·
+  <a href="#perceptual-color-engine">Color Engine</a> ·
+  <a href="#supported-bead-brands">Brand Palettes</a> ·
+  <a href="#quick-start">Quick Start</a>
+</p>
 
-## Privacy model
+</div>
 
-Uploaded images are decoded and processed with browser Canvas APIs and typed arrays. The application has no image-upload API or application backend. When self-hosting, the selected static host still serves the application assets as usual.
+---
 
-## Quick start
+## Overview
 
-### Windows launcher
+**Pindo** turns photos, illustrations, and pixel art into clean, numbered fuse-bead patterns ready for pegboards—and also recognizes existing bead charts (with or without printed grids or color-code labels) to recover grids, color codes, and bead counts.
 
-Clone or download the repository, then double-click `启动 Pindo.cmd`. On the first launch, the script installs locked dependencies, builds the static application, and opens the local server.
+Every pixel calculation runs **100% locally in your browser** using Canvas APIs and Typed Arrays. No images are uploaded to any server.
 
-### Development server
+<div align="center">
+  <img src="docs/images/app-workspace.png" alt="Pindo Desktop Workspace — Image to Pattern Mode" width="100%" />
+  <br />
+  <sub><em>Pindo workspace: live artwork preview, 4-mode dithering controls, interactive numbered chart, and per-color bead statistics.</em></sub>
+</div>
 
-```powershell
+---
+
+## Visual Showcase
+
+### Artwork to Numbered Bead Pattern
+
+Upload any illustration or photo to generate a crisp, pegboard-ready chart with real brand color codes, 5×5 guide lines, and an automatic bead usage legend.
+
+<div align="center">
+  <img src="docs/images/showcase-pipeline.png" alt="Original Artwork to Generated 29x29 MARD Bead Pattern" width="100%" />
+  <br />
+  <sub><em>29×29 (1 standard pegboard) output rendered by Pindo's Oklab + CIEDE2000 engine on the MARD palette (14 colors, 841 beads).</em></sub>
+</div>
+
+### 4-Mode Dithering Engine
+
+Choose the rendering texture that best matches your source artwork—from flat anime blocks to smooth photographic gradients or retro pixel stippling:
+
+<div align="center">
+  <img src="docs/images/showcase-dithering.png" alt="4-Mode Dithering Comparison: None, Floyd-Steinberg, Atkinson, and 4x4 Bayer Ordered" width="100%" />
+  <br />
+  <sub><em>Same 44×44 pattern constrained to 14 MARD colors across all four dithering strategies.</em></sub>
+</div>
+
+---
+
+## Key Features
+
+| Mode / Capability | What It Does |
+| --- | --- |
+| **Image to Pattern** | Converts photos, illustrations, and pixel art into numbered charts with 3 creative presets (`Realistic`, `Dominant`, `Crisp`), subject auto-cropping, and noise cleanup. |
+| **Pattern Recognition** | Detects printed grids (or divides cleanly by bead count), strips center text interference, normalizes mild paper lighting cast, and maps cells to your chosen brand palette. |
+| **Color-Code Highlight** | Uploads any existing pattern and highlights one or multiple color codes interactively—ideal for fast bead placement without losing track. |
+| **Palette & Series Filters** | Include or exclude entire color series (e.g. `A`, `C`, `G`, `H`) or specific bead codes based on the beads you actually own. |
+| **Pegboard Sizing & Stats** | Configure exact width/height in beads (1–200), lock aspect ratio, and automatically compute required `29×29` pegboards and per-color counts. |
+| **Export & Focus Mode** | Export high-resolution PNG charts with gridlines, codes, and color legend, or switch to `/focus` for distraction-free bead assembly. |
+| **Cross-Platform Local** | Static web app, PWA offline assets, 1-click Windows launcher (`启动 Pindo.cmd`), and Capacitor 8 Android packaging support. |
+
+---
+
+## Perceptual Color Engine
+
+Pindo replaces naive RGB Euclidean distance and hard bit-binning with a modern perceptual pipeline engineered specifically for physical bead palettes:
+
+1. **Two-Stage Oklab + Exact CIEDE2000 Matching** ([`color-matcher.ts`](lib/engine/color-matcher.ts))
+   - Precomputes palette coordinates in both **Oklab** and **CIELAB** via `WeakMap` typed arrays with an exact RGB lookup cache.
+   - Filters candidates in Oklab (Top-20) and ranks finalists with the complete **Sharma 2005 CIEDE2000** formula (including proper zero-chroma `C1'*C2'=0` neutral-gray handling).
+2. **Single-Pass Linear-RGB & Ordered Dithering** ([`dithering.ts`](lib/engine/dithering.ts))
+   - **Floyd-Steinberg** & **Atkinson** diffuse quantization error in **linear light space** with serpentine scanning, avoiding sRGB gamma dark-tone drift and diagonal worm artifacts.
+   - **4×4 Bayer Ordered** scales threshold spread adaptively to palette size for crisp retro stippling.
+3. **Oklab Minimum-Error Palette Limiting** ([`palette-limit.ts`](lib/engine/palette-limit.ts))
+   - Greedily merges colors by lowest total perceptual error (`pixels × ΔE_Oklab × chroma_salience`) while protecting the image's darkest outline, brightest highlight, and strongest accent—preventing large backgrounds from crowding out small vivid details.
+4. **Text- & JPEG-Resistant Chart Recognition** ([`pattern-recognition.ts`](lib/engine/pattern-recognition.ts))
+   - Extracts each cell's true fill using **outer-ring weighted 3×3×3 Oklab density mode + inlier median**, ignoring printed center color-code glyphs and specular glare.
+   - Applies a conservative **white-balance guard** (strict no-op on clean screenshots; gently corrects warm paper photos) followed by **adaptive Oklab cross-cell clustering** to eliminate RGB bin-boundary splitting and JPEG multi-code noise.
+
+---
+
+## Supported Bead Brands
+
+| Brand | Colors | Notes |
+| --- | :---: | --- |
+| **MARD** | 291 | Full series (`A`–`ZG`) |
+| **COCO** | 291 | Full color mapping |
+| **Panpan (盼盼)** | 291 | Full color mapping |
+| **Mixiaowo (咪小窝)** | 291 | Full color mapping |
+| **Manman (漫漫)** | 290 | Full color mapping |
+| **Perler** | 70 | Standard Perler palette |
+| **Hama** | 50 | Standard Hama Midi palette |
+| **Artkal S** | 35 | Artkal 5mm S-series |
+
+---
+
+## Privacy & Local-First Architecture
+
+- **Zero backend / zero uploads**: Image decoding, cropping, quantization, chart recognition, and PNG/PDF rendering all happen inside your browser tab.
+- **Loopback-only local server**: The bundled `server.mjs` binds strictly to `127.0.0.1` by default.
+- **No telemetry**: No analytics scripts, no accounts, and no network requests required after loading static assets.
+
+---
+
+## Quick Start
+
+### Option 1 — Online Demo
+
+Open **[pindo-eight.vercel.app](https://pindo-eight.vercel.app)** directly in any modern browser.
+
+### Option 2 — Windows 1-Click Launcher
+
+Clone or download this repository, then double-click **`启动 Pindo.cmd`**. On first launch it installs locked dependencies, builds the static export, and opens Pindo locally.
+
+### Option 3 — Local Development
+
+Requires **Node.js 20+** (tested on Node 24).
+
+```bash
+git clone https://github.com/LunarXuan/Pindo.git
+cd Pindo
 npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>.
+Visit <http://localhost:3000>.
 
-### Production-like local build
+### Option 4 — Static Production Build
 
-```powershell
+```bash
 npm ci
 npm run build
 node server.mjs --open
 ```
 
-The static export is generated in `out/` and served only on `127.0.0.1` by default.
+Static assets are exported to `out/`.
 
-## Development commands
+### Option 5 — Android App (Capacitor 8)
 
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Start the Next.js development server |
-| `npm run build` | Build the static export in `out/` |
-| `npm test` | Run the Vitest test suite |
-| `npm run lint` | Run ESLint |
-| `npm run android:sync` | Build and sync web assets to Capacitor Android |
-| `npm run android:open` | Open the Android project in Android Studio |
-
-## Android packaging
-
-Capacitor configuration is included with application ID `com.pindo.app` and web directory `out`. Generate the Android project locally on first use, then sync and open it:
-
-```powershell
-npm run android:add
+```bash
+npm run android:add   # first time only
 npm run android:sync
 npm run android:open
 ```
 
-See [ANDROID.md](ANDROID.md) for details. Android signing keys such as `pindo-release.jks` are sensitive and must not be committed.
+See [ANDROID.md](ANDROID.md) for signing and release instructions. Keep keystore files such as `pindo-release.jks` local and never commit them.
 
-## Technology
+---
 
-- Next.js 16 static export, React 19, and TypeScript
-- Tailwind CSS 4 and shadcn/ui
-- Browser Canvas and typed arrays for image processing
-- Vitest for algorithm tests
-- Capacitor 8 for the Android packaging path
-- jsPDF and Canvas-based export modules
+## Development & Project Structure
 
-## Project structure
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start Next.js 16 development server |
+| `npm run build` | Type-check and export static site to `out/` |
+| `npm test -- --run` | Run Vitest algorithm unit tests (26 tests across 7 suites) |
+| `npm run lint` | Run ESLint |
+| `npm run android:sync` | Build web assets and sync into Capacitor Android |
 
 ```text
-├── app/                  # Main workspace and focus-mode pages
-├── components/           # Upload, parameters, preview, usage, and export UI
+├── app/                      # Main workspace (/) and focus-mode (/focus) pages
+├── components/               # Uploader, ParameterPanel, PatternPreview, Usage, Highlight, Export
+├── docs/images/              # README hero banner, live screenshot, and engine showcase graphics
 ├── lib/
-│   ├── engine/           # Scaling, matching, cleanup, and chart recognition
-│   ├── export/           # PNG and PDF export modules
-│   ├── data/palettes/    # Compiled brand palette data
-│   ├── i18n/             # Chinese and English UI strings
-│   └── native/           # Native bridge definitions
-├── public/               # PWA manifest, service worker, icons, and static assets
-├── scripts/              # Palette and icon generation scripts
-└── server.mjs            # Dependency-free local static server
+│   ├── engine/               # Downscaler, Oklab+CIEDE2000 matcher, dithering, palette limit, recognition + specs
+│   ├── export/               # PNG and PDF chart exporters
+│   ├── data/palettes/        # Compiled JSON palettes for all 8 bead brands
+│   ├── i18n/                 # Bilingual UI dictionary (zh / en)
+│   └── native/               # Capacitor gallery-saving bridge
+├── public/                   # PWA manifest, service worker, and app icons
+├── scripts/                  # Palette compilation and icon generation scripts
+└── server.mjs                # Dependency-free local static server (127.0.0.1)
 ```
 
-## Contributing
+---
 
-Issues and pull requests are welcome. For behavior changes, include or update relevant tests and verify the static build. Treat changes to dependencies, launch scripts, local file serving, and native bridges as security-sensitive.
+## Contributing & Community
 
-## Community
+Issues and Pull Requests are welcome. When changing color-engine or recognition behavior, please add/update unit tests in `lib/engine/*.spec.ts` and verify `npm run lint`, `npm test -- --run`, and `npm run build`.
 
-Community link: [LINUX DO](https://linux.do/) — Join the community to discuss IT technologies and open-source projects.
+- **Community**: [LINUX DO](https://linux.do/) — Join the community to discuss IT technologies and open-source projects.
 
 ## License
 
-Copyright © 2026 LunarXuan.
-
-Pindo is licensed under the [GNU General Public License v3.0 only](LICENSE).
+Copyright © 2026 LunarXuan.  
+Licensed under the [GNU General Public License v3.0 only](LICENSE).
