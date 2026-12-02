@@ -6,8 +6,8 @@ import type { BackgroundMode } from '@/lib/engine/image-loader';
 import type { PixelationMode } from '@/lib/engine/downscaler';
 import { loadImage, imageToPixels } from '@/lib/engine/image-loader';
 import { downscale } from '@/lib/engine/downscaler';
-import { matchColor, matchColors } from '@/lib/engine/color-matcher';
-import { applyDithering } from '@/lib/engine/dithering';
+import { matchColors } from '@/lib/engine/color-matcher';
+import { ditherAndMatch } from '@/lib/engine/dithering';
 import { adjustPixels, sharpenPixels, sharpenSource } from '@/lib/engine/adjustments';
 import { removeIsolatedNoise, majorityFilter } from '@/lib/engine/pattern-cleanup';
 import { cropToSubject } from '@/lib/engine/subject-crop';
@@ -178,7 +178,6 @@ export default function Home() {
 
       const isSmallPattern = w <= 58 && h <= 58;
       const useLowResOptimize = lowResOpt && isSmallPattern;
-      const effectivePixMode: PixelationMode = useLowResOptimize ? pm : pm;
       const effectiveDithering: DitheringMode = dith;
       const effectiveMaxColors = Math.max(1, Math.min(mc, pal.length));
       const loaded = imageToPixels(img, bg);
@@ -193,36 +192,28 @@ export default function Home() {
         prepared.height,
         w,
         h,
-        effectivePixMode,
+        pm,
         useLowResOptimize ? { edgeLumaDelta: 10, dominantFill: true } : undefined
       );
 
       const adjusted = sharpenPixels(adjustPixels(pixels, bri, con, sat), w, h, sharp);
-      const matchFn = (p: { r: number; g: number; b: number }) => {
-        const c = matchColor(p, pal);
-        return { r: c.rgb[0], g: c.rgb[1], b: c.rgb[2] };
-      };
 
-      const dithered = applyDithering(adjusted, w, h, effectiveDithering, matchFn);
-      let matched = effectiveDithering === 'none' ? matchColors(adjusted, pal) : matchColors(dithered, pal);
-      let protectedColorIds = selectKeyColorIds(pal, buildUsageMap(matched));
+      let matched: CompiledBeadColor[];
+      let protectedColorIds: Set<string>;
 
       if (effectiveMaxColors < pal.length) {
-        const usageMap = buildUsageMap(matched);
+        // Measure clean per-pixel usage without dithering speckle before limiting palette
+        const initialMatched = matchColors(adjusted, pal);
+        const usageMap = buildUsageMap(initialMatched);
         const limited = limitPaletteWithKeyColors(pal, usageMap, effectiveMaxColors);
         const limitedPal = limited.limitedPalette.length > 0 ? limited.limitedPalette : pal;
-        if (effectiveDithering === 'none') {
-          matched = matchColors(adjusted, limitedPal);
-        } else {
-          const limitedMatchFn = (p: { r: number; g: number; b: number }) => {
-            const c = matchColor(p, limitedPal);
-            return { r: c.rgb[0], g: c.rgb[1], b: c.rgb[2] };
-          };
-          matched = matchColors(applyDithering(adjusted, w, h, effectiveDithering, limitedMatchFn), limitedPal);
-        }
+        matched = ditherAndMatch(adjusted, w, h, effectiveDithering, limitedPal);
         protectedColorIds = new Set(limited.protectedIds);
         for (const id of selectKeyColorIds(limitedPal, buildUsageMap(matched))) protectedColorIds.add(id);
         pal = limitedPal;
+      } else {
+        matched = ditherAndMatch(adjusted, w, h, effectiveDithering, pal);
+        protectedColorIds = selectKeyColorIds(pal, buildUsageMap(matched));
       }
 
       if (myId !== genId.current) return;

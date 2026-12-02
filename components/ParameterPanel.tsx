@@ -196,21 +196,31 @@ export default function ParameterPanel(props: Props) {
         {!props.recognitionMode && (
           <div className="grid gap-4 md:grid-cols-[9rem_1fr] md:items-center">
             <Label className="text-base">抖动优化</Label>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={props.dithering === 'floyd-steinberg'}
-              onClick={() => props.onDitheringChange(props.dithering === 'floyd-steinberg' ? 'none' : 'floyd-steinberg')}
-              className={`relative h-7 w-14 rounded-full transition-colors ${
-                props.dithering === 'floyd-steinberg' ? 'bg-emerald-500' : 'bg-gray-300'
-              }`}
-            >
-              <span
-                className={`absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  props.dithering === 'floyd-steinberg' ? 'translate-x-7' : 'translate-x-0'
-                }`}
-              />
-            </button>
+            <div className="grid grid-cols-4 gap-2">
+              {(
+                [
+                  { mode: 'none', label: '关闭', title: '直接色号匹配，色块干净' },
+                  { mode: 'floyd-steinberg', label: '平滑', title: '线性光 Floyd-Steinberg 误差扩散，适合照片渐变' },
+                  { mode: 'atkinson', label: '清晰', title: '线性光 Atkinson 抖动，适合二次元/插画且不易脏色' },
+                  { mode: 'ordered', label: '网点', title: '4×4 Bayer 有序网点抖动，复古像素质感' },
+                ] as const
+              ).map(({ mode, label, title }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={title}
+                  aria-pressed={props.dithering === mode}
+                  onClick={() => props.onDitheringChange(mode)}
+                  className={`h-10 rounded-lg border text-sm font-medium transition ${
+                    props.dithering === mode
+                      ? 'border-pink-500 bg-pink-50 text-pink-700'
+                      : 'border-gray-200 bg-white text-gray-700 hover:border-pink-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

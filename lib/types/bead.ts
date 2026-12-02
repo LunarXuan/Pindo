@@ -1,6 +1,6 @@
 export type BeadBrand = 'perler' | 'hama' | 'artkal-s' | 'artkal-r' | 'artkal-c' | 'artkal-a' | 'mard' | 'coco' | 'manman' | 'panpan' | 'mixiaowo';
 
-export type DitheringMode = 'none' | 'floyd-steinberg' | 'ordered';
+export type DitheringMode = 'none' | 'floyd-steinberg' | 'atkinson' | 'ordered';
 
 export interface CompiledBeadColor {
   id: string;
@@ -32,16 +32,6 @@ export interface BeadPattern {
   };
   cells: BeadCell[][];
 }
-
-export interface PatchOp {
-  type: 'set';
-  row: number;
-  col: number;
-  oldColorId: string;
-  newColorId: string;
-}
-
-export type HistoryEntry = PatchOp[];
 
 export interface BeadUsageItem {
   colorId: string;

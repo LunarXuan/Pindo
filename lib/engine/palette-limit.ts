@@ -1,4 +1,5 @@
 import type { CompiledBeadColor } from '@/lib/types/bead';
+import { oklabDist, rgbToOklab, type OklabColor } from './color-matcher';
 
 export function buildUsageMap(matched: CompiledBeadColor[]): Map<string, number> {
   const usage = new Map<string, number>();
@@ -14,12 +15,12 @@ export function selectKeyColorIds(palette: CompiledBeadColor[], usage: Map<strin
 
   const keys = new Set<string>();
 
-  // 最暗色和最亮色从整个调色板中选（确保描边色即使未被匹配到也被保护）
+  // Keep the darkest and lightest colors in the active palette (protects outlines & highlights)
   const byLuma = [...palette].sort((a, b) => luminance(a) - luminance(b));
   keys.add(byLuma[0].id);
   keys.add(byLuma[byLuma.length - 1].id);
 
-  // 最高饱和度色从 used 中选
+  // Protect the most salient high-chroma color actually used in the pattern
   const minUsage = used.some(color => (usage.get(color.id) ?? 0) >= 2) ? 2 : 1;
   const stable = used.filter(color => (usage.get(color.id) ?? 0) >= minUsage);
   const pool = stable.length > 0 ? stable : used;
@@ -27,19 +28,29 @@ export function selectKeyColorIds(palette: CompiledBeadColor[], usage: Map<strin
   let bestSatColor: CompiledBeadColor | null = null;
   let bestSatScore = -1;
   for (const color of pool) {
-    const sat = saturation(color);
+    const chroma = oklabChroma(rgbToOklab(color.rgb[0], color.rgb[1], color.rgb[2]));
     const count = usage.get(color.id) ?? 0;
-    const score = sat * 10 + count;
+    // Favor strong perceptual chroma with gentle support from pixel count
+    const score = chroma * 100 + Math.log2(count + 1);
     if (score > bestSatScore) {
       bestSatScore = score;
       bestSatColor = color;
     }
   }
-  if (bestSatColor && saturation(bestSatColor) >= 28) keys.add(bestSatColor.id);
+  if (bestSatColor && oklabChroma(rgbToOklab(bestSatColor.rgb[0], bestSatColor.rgb[1], bestSatColor.rgb[2])) >= 0.08) {
+    keys.add(bestSatColor.id);
+  }
 
   return keys;
 }
 
+/**
+ * Limits the active palette to `maxColors` via greedy minimum total perceptual error merging
+ * in Oklab space: cost(i -> j) = weight_i * deltaE_Oklab(i, j) * salience(i).
+ *
+ * Compared to pure frequency truncation, this merges redundant near-duplicate background shades
+ * first while preserving rare, visually salient accent colors.
+ */
 export function limitPaletteWithKeyColors(
   palette: CompiledBeadColor[],
   usage: Map<string, number>,
@@ -51,6 +62,7 @@ export function limitPaletteWithKeyColors(
 
   const used = palette.filter(color => (usage.get(color.id) ?? 0) > 0);
   const protectedIds = selectKeyColorIds(palette, usage);
+
   if (used.length <= maxColors) {
     const usedIds = new Set(used.map(color => color.id));
     const finalProtected = new Set([...protectedIds].filter(id => usedIds.has(id)));
@@ -60,49 +72,85 @@ export function limitPaletteWithKeyColors(
     };
   }
 
-  const selected = new Set(
-    [...used]
-      .sort((a, b) => (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0))
-      .slice(0, maxColors)
-      .map(color => color.id)
-  );
+  const colorById = new Map<string, CompiledBeadColor>();
+  const okById = new Map<string, OklabColor>();
+  const chromaById = new Map<string, number>();
 
-  for (const id of protectedIds) selected.add(id);
+  for (const color of palette) {
+    colorById.set(color.id, color);
+  }
 
-  while (selected.size > maxColors) {
-    // Prefer removing muddy grays (low saturation, mid luma) first
-    let removeId: string | null = null;
-    let worstScore = Infinity;
-    for (const id of selected) {
+  // Active set starts with all used colors plus protected key colors
+  const activeIds = new Set<string>(used.map(c => c.id));
+  for (const id of protectedIds) {
+    if (colorById.has(id)) activeIds.add(id);
+  }
+
+  const weights = new Map<string, number>();
+  for (const id of activeIds) {
+    const c = colorById.get(id)!;
+    const ok = rgbToOklab(c.rgb[0], c.rgb[1], c.rgb[2]);
+    okById.set(id, ok);
+    chromaById.set(id, oklabChroma(ok));
+    weights.set(id, usage.get(id) ?? 0);
+  }
+
+  while (activeIds.size > maxColors) {
+    const ids = [...activeIds];
+    let bestRemoveId: string | null = null;
+    let bestTargetId: string | null = null;
+    let bestCost = Infinity;
+
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
       if (protectedIds.has(id)) continue;
-      const color = palette.find(c => c.id === id);
-      if (!color) continue;
-      const count = usage.get(id) ?? 0;
-      const sat = saturation(color);
-      const luma = luminance(color);
-      const isGray = sat < 30 && luma > 50 && luma < 220;
-      // Gray colors get a penalty (lower score = removed first)
-      const score = count + (isGray ? 0 : 10000);
-      if (score < worstScore) {
-        worstScore = score;
-        removeId = id;
+
+      const okI = okById.get(id)!;
+      const wI = weights.get(id) ?? 0;
+      const chromaI = chromaById.get(id) ?? 0;
+
+      // Find nearest surviving neighbor in Oklab
+      let nearestId: string | null = null;
+      let nearestDist = Infinity;
+      for (let j = 0; j < ids.length; j++) {
+        if (i === j) continue;
+        const otherId = ids[j];
+        const dist = oklabDist(okI, okById.get(otherId)!);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestId = otherId;
+        }
+      }
+
+      if (!nearestId) continue;
+
+      // Perceptual merge cost: pixels * Oklab shift * gentle vivid-accent salience weight
+      const salience = 1 + 1.8 * chromaI;
+      const cost = Math.max(1, wI) * nearestDist * salience;
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestRemoveId = id;
+        bestTargetId = nearestId;
       }
     }
 
-    if (!removeId) {
-      const trimmed = [...selected]
-        .sort((a, b) => (usage.get(b) ?? 0) - (usage.get(a) ?? 0))
+    if (!bestRemoveId || !bestTargetId) {
+      // Edge case: maxColors < protectedIds.size; keep highest-weight protected colors
+      const trimmed = ids
+        .sort((a, b) => (weights.get(b) ?? 0) - (weights.get(a) ?? 0))
         .slice(0, maxColors);
-      selected.clear();
-      for (const id of trimmed) selected.add(id);
+      activeIds.clear();
+      for (const id of trimmed) activeIds.add(id);
       break;
     }
-    selected.delete(removeId);
+
+    activeIds.delete(bestRemoveId);
+    weights.set(bestTargetId, (weights.get(bestTargetId) ?? 0) + (weights.get(bestRemoveId) ?? 0));
   }
 
-  const finalProtected = new Set([...protectedIds].filter(id => selected.has(id)));
+  const finalProtected = new Set([...protectedIds].filter(id => activeIds.has(id)));
   return {
-    limitedPalette: palette.filter(color => selected.has(color.id)),
+    limitedPalette: palette.filter(color => activeIds.has(color.id)),
     protectedIds: finalProtected,
   };
 }
@@ -111,7 +159,6 @@ function luminance(color: CompiledBeadColor): number {
   return 0.2126 * color.rgb[0] + 0.7152 * color.rgb[1] + 0.0722 * color.rgb[2];
 }
 
-function saturation(color: CompiledBeadColor): number {
-  const [r, g, b] = color.rgb;
-  return Math.max(r, g, b) - Math.min(r, g, b);
+function oklabChroma(ok: OklabColor): number {
+  return Math.sqrt(ok.a * ok.a + ok.b * ok.b);
 }
