@@ -15,8 +15,9 @@ export function selectKeyColorIds(palette: CompiledBeadColor[], usage: Map<strin
 
   const keys = new Set<string>();
 
-  // Keep the darkest and lightest colors in the active palette (protects outlines & highlights)
-  const byLuma = [...palette].sort((a, b) => luminance(a) - luminance(b));
+  // Keep the darkest and lightest colors actually used in the image (protects real outlines & highlights
+  // without injecting unused pure black/white that could displace dark brown/cream outlines)
+  const byLuma = [...used].sort((a, b) => luminance(a) - luminance(b));
   keys.add(byLuma[0].id);
   keys.add(byLuma[byLuma.length - 1].id);
 
