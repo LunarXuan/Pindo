@@ -30,27 +30,28 @@ function WorkModeSelector({ workMode, onChange }: { workMode: WorkMode; onChange
   const offset = workMode === 'generate' ? 'translate-x-0' : workMode === 'recognize' ? 'translate-x-full' : 'translate-x-[200%]';
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-      <div className="mb-3 text-sm font-semibold text-gray-700">工作模式</div>
-      <div className="relative grid grid-cols-3 rounded-full bg-gray-100 p-1 text-sm font-medium">
+    <div className="rounded-xl border border-gray-200 bg-white p-3.5 sm:p-4 shadow-sm">
+      <div className="mb-2.5 text-sm font-semibold text-gray-700">工作模式</div>
+      <div className="relative grid grid-cols-3 rounded-full bg-gray-100 p-1 text-xs sm:text-sm font-medium">
         <span className={`absolute bottom-1 left-1 top-1 w-[calc(33.333%-0.25rem)] rounded-full bg-emerald-500 shadow transition-transform ${offset}`} />
         {([
-          ['generate', '图片生成图纸'],
-          ['recognize', '拼豆图纸识别'],
-          ['highlight', '图纸色号高亮'],
-        ] as const).map(([mode, label]) => (
+          ['generate', '生成图纸', '图片生成图纸'],
+          ['recognize', '图纸识别', '拼豆图纸识别'],
+          ['highlight', '色号高亮', '图纸色号高亮'],
+        ] as const).map(([mode, shortLabel, fullLabel]) => (
           <button
             key={mode}
             type="button"
             onClick={() => onChange(mode)}
-            className={`relative z-10 rounded-full px-3 py-2 transition ${workMode === mode ? 'text-white' : 'text-gray-600'}`}
+            className={`relative z-10 whitespace-nowrap rounded-full px-1.5 sm:px-3 py-2.5 sm:py-2 transition ${workMode === mode ? 'text-white' : 'text-gray-600'}`}
           >
-            {label}
+            <span className="sm:hidden">{shortLabel}</span>
+            <span className="hidden sm:inline">{fullLabel}</span>
           </button>
         ))}
       </div>
       {workMode === 'recognize' && (
-        <p className="mt-3 text-xs leading-5 text-gray-500">
+        <p className="mt-2.5 text-xs leading-5 text-gray-500">
           支持上传有网格无色号，或无网格无色号的图纸；无网格时会按下方宽高颗数切分识别。
         </p>
       )}
@@ -400,20 +401,20 @@ export default function Home() {
   }, []);
 
   return (
-    <main className="min-h-screen bg-[#f7f4ee] text-gray-900">
+    <main className="min-h-screen bg-[#f7f4ee] text-gray-900 pt-[env(safe-area-inset-top)] pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       <StartupNotice />
-      <div className="mx-auto max-w-[1500px] px-5 py-5">
-        <header className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-4">
+      <div className="mx-auto max-w-[1500px] px-3 py-3.5 sm:px-5 sm:py-5">
+        <header className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-gray-200 pb-3.5 sm:pb-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Pindo 拼豆图纸生成器</h1>
-            <p className="mt-1 text-sm text-gray-500">上传图片生成图纸，或识别已有无色号拼豆图纸并补全网格、色号和用量统计。</p>
-            <div className="mt-3 space-y-1 text-sm font-medium text-pink-600">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Pindo 拼豆图纸生成器</h1>
+            <p className="mt-1 text-xs sm:text-sm text-gray-500">上传图片生成图纸，或识别已有无色号拼豆图纸并补全网格、色号和用量统计。</p>
+            <div className="mt-2 sm:mt-3 flex flex-wrap gap-x-4 gap-y-0.5 text-xs sm:text-sm font-medium text-pink-600">
               <p>本软件由金毛狗妹饲养员免费提供</p>
               <p>作者QQ：3415388638</p>
             </div>
           </div>
           {pattern && (
-            <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-gray-600">
               <span>颜色：<b>{colorCount}</b></span>
               <span>尺寸：<b>{width}×{height}</b> 颗</span>
               <span>总颗数：<b>{(width * height).toLocaleString()}</b></span>
@@ -427,8 +428,8 @@ export default function Home() {
             currentPalette={palette}
             modeSelector={<WorkModeSelector workMode={workMode} onChange={setWorkMode} />}
           />
-        ) : <div className="grid gap-5 xl:grid-cols-[520px_1fr]">
-          <aside className="space-y-5">
+        ) : <div className="grid gap-4 sm:gap-5 xl:grid-cols-[520px_1fr]">
+          <aside className="space-y-3.5 sm:space-y-5">
             <WorkModeSelector workMode={workMode} onChange={setWorkMode} />
             <ImageUploader onImageSelected={handleImageSelected} />
             <ParameterPanel
@@ -462,7 +463,7 @@ export default function Home() {
             />
           </aside>
 
-          <section className="min-w-0 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+          <section className="min-w-0 rounded-xl border border-gray-200 bg-white p-3 sm:p-4 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold">图纸预览</h2>
               <div className="flex items-center gap-3">

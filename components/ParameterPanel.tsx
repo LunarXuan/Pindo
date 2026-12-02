@@ -64,7 +64,7 @@ function brandLabel(brand: BeadBrand) {
 function FilterModeSelect({ value, onChange }: { value: FilterMode; onChange: (v: FilterMode) => void }) {
   return (
     <Select value={value} onValueChange={v => onChange(v as FilterMode)}>
-      <SelectTrigger className="h-11 w-32 bg-white">
+      <SelectTrigger className="h-11 w-full bg-white">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -145,8 +145,8 @@ export default function ParameterPanel(props: Props) {
   };
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-      <div className="grid gap-5">
+    <div className="rounded-xl border border-gray-200 bg-white p-3.5 sm:p-5 shadow-sm">
+      <div className="grid gap-4 sm:gap-5">
         <div className={`grid gap-4 ${props.recognitionMode ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
           <div className="space-y-2">
             <Label>品牌</Label>
@@ -238,16 +238,18 @@ export default function ParameterPanel(props: Props) {
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-[9rem_8rem_1fr] md:items-center">
-          <Label className="text-base">色系筛选</Label>
-          <FilterModeSelect value={props.seriesMode} onChange={props.onSeriesModeChange} />
-          <button
-            type="button"
-            onClick={() => setShowSeries(v => !v)}
-            className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-left text-sm text-gray-700"
-          >
-            {props.selectedSeries.size ? [...props.selectedSeries].join('、') : '点击选择色系'}
-          </button>
+        <div className="grid gap-2 md:grid-cols-[9rem_8rem_1fr] md:items-center md:gap-4">
+          <Label className="text-sm sm:text-base">色系筛选</Label>
+          <div className="grid grid-cols-[5.5rem_1fr] gap-2 md:contents">
+            <FilterModeSelect value={props.seriesMode} onChange={props.onSeriesModeChange} />
+            <button
+              type="button"
+              onClick={() => setShowSeries(v => !v)}
+              className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-left text-sm text-gray-700"
+            >
+              {props.selectedSeries.size ? [...props.selectedSeries].join('、') : '点击选择色系'}
+            </button>
+          </div>
         </div>
 
         {showSeries && (
@@ -260,29 +262,31 @@ export default function ParameterPanel(props: Props) {
           </div>
         )}
 
-        <div className="grid gap-4 md:grid-cols-[9rem_8rem_1fr] md:items-center">
-          <Label className="text-base">单色筛选</Label>
-          <FilterModeSelect value={props.colorMode} onChange={props.onColorModeChange} />
-          <div className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 py-2">
-            <input
-              value={colorInput}
-              onChange={e => setColorInput(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  addColorCode();
-                }
-              }}
-              placeholder="可输入单个色号后按回车录入，点击已录入色号可删除"
-              className="w-full bg-transparent text-sm outline-none"
-            />
-            {props.selectedColorCodes.size > 0 && (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {[...props.selectedColorCodes].map(code => (
-                  <Chip key={code} active onClick={() => removeColorCode(code)}>{code} ×</Chip>
-                ))}
-              </div>
-            )}
+        <div className="grid gap-2 md:grid-cols-[9rem_8rem_1fr] md:items-center md:gap-4">
+          <Label className="text-sm sm:text-base">单色筛选</Label>
+          <div className="grid grid-cols-[5.5rem_1fr] items-start gap-2 md:contents">
+            <FilterModeSelect value={props.colorMode} onChange={props.onColorModeChange} />
+            <div className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 py-2.5">
+              <input
+                value={colorInput}
+                onChange={e => setColorInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addColorCode();
+                  }
+                }}
+                placeholder="输入色号后回车添加"
+                className="w-full bg-transparent text-sm outline-none"
+              />
+              {props.selectedColorCodes.size > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {[...props.selectedColorCodes].map(code => (
+                    <Chip key={code} active onClick={() => removeColorCode(code)}>{code} ×</Chip>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

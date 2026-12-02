@@ -277,8 +277,8 @@ export default function ImageUploader({ onImageSelected }: Props) {
               draggable={false}
               onDragOver={e => { e.preventDefault(); e.stopPropagation(); }}
               onDrop={e => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); }}
-              className="w-full sm:w-72 h-52 object-cover rounded-2xl shadow-md ring-2 ring-pink-200 dark:ring-pink-800 pointer-events-none" />
-            <div className="absolute inset-0 bg-pink-500/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl flex items-center justify-center backdrop-blur-sm">
+              className="w-full sm:w-72 h-44 sm:h-52 object-cover rounded-2xl shadow-md ring-2 ring-pink-200 dark:ring-pink-800 pointer-events-none" />
+            <div className="hidden sm:flex absolute inset-0 bg-pink-500/30 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl items-center justify-center backdrop-blur-sm">
               <Button variant="secondary" size="sm" onClick={(e) => { e.stopPropagation(); openPicker(); }} className="rounded-full px-4">
                 ✨ {t('upload.change')}
               </Button>
@@ -289,21 +289,21 @@ export default function ImageUploader({ onImageSelected }: Props) {
               </div>
             )}
           </div>
-          <div className="flex flex-col justify-center gap-3 min-w-0">
+          <div className="flex flex-col justify-center gap-2.5 sm:gap-3 min-w-0">
             <p className="font-medium text-sm truncate" title={meta.name}>🖼️ {meta.name}</p>
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-pink-400 dark:text-pink-300">
               <span>📐 {t('upload.size')}: {meta.w}×{meta.h}px</span>
               <span>📦 {t('upload.fileSize')}: {formatSize(meta.size)}</span>
             </div>
-            <div className="text-xs text-pink-500">可将新图片拖拽到此区域更换图片</div>
-            <Button variant="outline" size="sm" className="mt-1 self-start rounded-full border-pink-300 dark:border-pink-700 hover:bg-pink-50 dark:hover:bg-pink-950/30" onClick={(e) => { e.stopPropagation(); openPicker(); }}>
+            <div className="hidden sm:block text-xs text-pink-500">可将新图片拖拽到此区域更换图片</div>
+            <Button variant="outline" size="sm" className="mt-0.5 self-start h-9 rounded-full border-pink-300 px-4 dark:border-pink-700 hover:bg-pink-50 dark:hover:bg-pink-950/30" onClick={(e) => { e.stopPropagation(); openPicker(); }}>
               🔄 {t('upload.change')}
             </Button>
           </div>
         </div>
       ) : (
         <div
-          className={`p-12 text-center cursor-pointer transition-all border-2 border-dashed rounded-2xl m-1 relative overflow-hidden ${
+          className={`px-5 py-7 sm:p-12 text-center cursor-pointer transition-all border-2 border-dashed rounded-2xl m-0.5 sm:m-1 relative overflow-hidden ${
             dragOver
               ? 'border-pink-500 bg-pink-50 dark:bg-pink-950/30 scale-[1.01]'
               : 'border-pink-300 dark:border-pink-800 hover:border-pink-400 dark:hover:border-pink-600 hover:bg-pink-50/50 dark:hover:bg-pink-950/10'
@@ -319,25 +319,35 @@ export default function ImageUploader({ onImageSelected }: Props) {
           <div className="absolute bottom-3 right-4 text-fuchsia-200 dark:text-fuchsia-900 text-xs select-none opacity-60">✧ ✦ ✧</div>
           <div className="absolute top-2 right-8 w-2 h-2 bg-pink-300 dark:bg-pink-800 rounded-sm rotate-45 opacity-40" />
           <div className="absolute bottom-4 left-10 w-1.5 h-1.5 bg-fuchsia-300 dark:bg-fuchsia-800 rounded-sm rotate-12 opacity-40" />
-          <div className="space-y-4 relative">
-            <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-gradient-to-br from-pink-200 to-fuchsia-200 dark:from-pink-900/60 dark:to-fuchsia-900/60 text-4xl shadow-inner">
+          <div className="space-y-3 sm:space-y-4 relative">
+            <div className="inline-flex items-center justify-center w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-br from-pink-200 to-fuchsia-200 dark:from-pink-900/60 dark:to-fuchsia-900/60 text-3xl sm:text-4xl shadow-inner">
               📷
             </div>
-            <p className="text-lg font-bold bg-gradient-to-r from-pink-500 to-fuchsia-500 bg-clip-text text-transparent">{uploadPrompt}</p>
-            <p className="text-sm text-pink-300 dark:text-pink-600">{t('upload.formats')}</p>
+            <p className="text-base sm:text-lg font-bold bg-gradient-to-r from-pink-500 to-fuchsia-500 bg-clip-text text-transparent">
+              <span className="sm:hidden">点击选择或上传图片</span>
+              <span className="hidden sm:inline">{uploadPrompt}</span>
+            </p>
+            <p className="text-xs sm:text-sm text-pink-400 dark:text-pink-500">{t('upload.formats')}</p>
           </div>
         </div>
       )}
 
       {cropOpen && preview && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/75 p-4">
-          <div className="flex max-h-[calc(100dvh-2rem)] w-full max-w-5xl flex-col rounded-2xl bg-white p-5 shadow-2xl dark:bg-slate-900">
-            <div className="mb-3 flex items-center justify-between gap-4">
-              <div>
-                <h2 className="font-bold text-slate-900 dark:text-white">请框选识别区域</h2>
-                <p className="text-xs text-slate-500">默认选中整张图片；拖动框选区域的四条边可分别调整范围</p>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/75 p-3 sm:p-4">
+          <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col rounded-2xl bg-white p-3.5 sm:p-5 shadow-2xl dark:bg-slate-900">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">请框选识别区域</h2>
+                <p className="mt-0.5 text-xs leading-4 text-slate-500">默认全图，拖动四条边可精细调整范围</p>
               </div>
-              <button type="button" className="text-2xl text-slate-400" onClick={cancelPendingUpload} aria-label="取消上传">×</button>
+              <button
+                type="button"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-2xl leading-none text-slate-500 transition hover:bg-slate-100 active:bg-slate-200"
+                onClick={cancelPendingUpload}
+                aria-label="取消上传"
+              >
+                ×
+              </button>
             </div>
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl bg-slate-950 p-2">
               <div className="relative w-fit max-w-full touch-none select-none">
@@ -367,7 +377,7 @@ export default function ImageUploader({ onImageSelected }: Props) {
                       className="absolute border-2 border-pink-400 bg-pink-400/15 shadow-[0_0_0_9999px_rgba(0,0,0,0.5)]"
                       style={{ left: crop.x, top: crop.y, width: crop.width, height: crop.height }}
                     >
-                      <span className="absolute -top-6 left-0 whitespace-nowrap rounded bg-pink-500 px-2 py-0.5 text-xs text-white">识别区域</span>
+                      <span className="pointer-events-none absolute top-1.5 left-1.5 whitespace-nowrap rounded bg-pink-500/90 px-2 py-0.5 text-[11px] font-medium text-white shadow">识别区域</span>
                       <div className="absolute -top-3 left-0 h-6 w-full cursor-ns-resize" onPointerDown={event => beginEdgeDrag('top', event)} />
                       <div className="absolute -bottom-3 left-0 h-6 w-full cursor-ns-resize" onPointerDown={event => beginEdgeDrag('bottom', event)} />
                       <div className="absolute -left-3 top-0 h-full w-6 cursor-ew-resize" onPointerDown={event => beginEdgeDrag('left', event)} />
@@ -386,9 +396,9 @@ export default function ImageUploader({ onImageSelected }: Props) {
               <span className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-pink-400/80" />
               <span className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-pink-400/80" />
             </div>
-            <div className="mt-5 grid grid-cols-2 gap-4">
-              <Button variant="outline" className="w-full" onClick={openPicker}>更换图片</Button>
-              <Button className="w-full bg-pink-500 hover:bg-pink-600" onClick={applyCrop}>确认识别</Button>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
+              <Button variant="outline" className="h-11 w-full" onClick={openPicker}>更换图片</Button>
+              <Button className="h-11 w-full bg-pink-500 hover:bg-pink-600" onClick={applyCrop}>确认识别</Button>
             </div>
           </div>
         </div>,

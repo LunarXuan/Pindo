@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Varela_Round, Nunito_Sans } from "next/font/google";
 import { I18nProvider } from "@/lib/i18n/context";
 import "./globals.css";
@@ -14,6 +14,13 @@ const nunitoSans = Nunito_Sans({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#F472B6",
+};
+
 export const metadata: Metadata = {
   title: "Pindo 拼豆图纸生成器",
   description: "本地拼豆图纸生成器。上传图片，选择品牌、颜色筛选、尺寸和创作模式，导出带色号与用量统计的拼豆图纸。",
@@ -25,7 +32,6 @@ export const metadata: Metadata = {
     type: "website",
   },
   other: {
-    "theme-color": "#F472B6",
     "apple-mobile-web-app-capable": "yes",
     "apple-mobile-web-app-status-bar-style": "default",
   },

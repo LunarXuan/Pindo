@@ -9,8 +9,11 @@ interface Props {
   highlightedColorIds?: Set<string>;
 }
 
+const CELL_SIZE = 20;
+
 export default function PatternPreview({ pattern, palette, onCellClick, highlightedColorIds }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapElRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [showGrid, setShowGrid] = useState(true);
   const dragState = useRef<{ dragging: boolean; startX: number; startY: number; scrollX: number; scrollY: number; moved: boolean }>({ dragging: false, startX: 0, startY: 0, scrollX: 0, scrollY: 0, moved: false });
@@ -26,9 +29,43 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     centerY: number;
   }>({ mode: 'none', startX: 0, startY: 0, scrollX: 0, scrollY: 0, distance: 0, zoom: 1, centerX: 0, centerY: 0 });
 
+  const fitToContainer = useCallback(() => {
+    const el = wrapElRef.current;
+    if (!el || !pattern) return;
+    const availW = Math.max(200, el.clientWidth - 4);
+    const canvasW = pattern.metadata.width * CELL_SIZE;
+    const fitted = Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2)));
+    setZoom(fitted);
+    el.scrollLeft = 0;
+    el.scrollTop = 0;
+  }, [pattern]);
+
+  // Auto-fit initial zoom to container width when a new pattern is loaded (especially helpful on mobile!)
+  const lastFitKey = useRef<string>('');
+  useEffect(() => {
+    if (!pattern) return;
+    const key = `${pattern.metadata.width}x${pattern.metadata.height}-${pattern.metadata.createdAt}`;
+    if (lastFitKey.current === key) return;
+    lastFitKey.current = key;
+    requestAnimationFrame(() => {
+      const el = wrapElRef.current;
+      if (!el) return;
+      const availW = el.clientWidth - 4;
+      const canvasW = pattern.metadata.width * CELL_SIZE;
+      if (availW > 0 && canvasW > availW) {
+        setZoom(Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2))));
+      } else {
+        setZoom(1);
+      }
+      el.scrollLeft = 0;
+      el.scrollTop = 0;
+    });
+  }, [pattern]);
+
   // Ref callback — wheel zoom, mouse drag pan, touch pan and pinch zoom
   const wheelCleanup = useRef<(() => void) | null>(null);
   const wrapRefCb = useCallback((el: HTMLDivElement | null) => {
+    wrapElRef.current = el;
     if (wheelCleanup.current) { wheelCleanup.current(); wheelCleanup.current = null; }
     if (!el) return;
 
@@ -42,7 +79,6 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     };
 
     const onMouseDown = (e: MouseEvent) => {
-      // left button only
       if (e.button !== 0) return;
       dragState.current = { dragging: true, startX: e.clientX, startY: e.clientY, scrollX: el.scrollLeft, scrollY: el.scrollTop, moved: false };
       el.style.cursor = 'grabbing';
@@ -174,9 +210,8 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     if (!pattern || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const { width, height } = pattern.metadata;
-    const cellSize = 20;
-    canvas.width = width * cellSize;
-    canvas.height = height * cellSize;
+    canvas.width = width * CELL_SIZE;
+    canvas.height = height * CELL_SIZE;
     const ctx = canvas.getContext('2d')!;
     const colorMap = new Map(palette.map(c => [c.id, c]));
 
@@ -186,15 +221,15 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
         const color = colorMap.get(cell.colorId);
         const isHighlighted = !highlightedColorIds || highlightedColorIds.size === 0 || highlightedColorIds.has(cell.colorId);
         ctx.fillStyle = color?.hex ?? '#FF00FF';
-        ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+        ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
         if (!isHighlighted) {
           ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
-          ctx.fillRect(x * cellSize, y * cellSize, cellSize, cellSize);
+          ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
         }
         if (showGrid) {
           ctx.strokeStyle = 'rgba(0,0,0,0.18)';
           ctx.lineWidth = 0.75;
-          ctx.strokeRect(x * cellSize, y * cellSize, cellSize, cellSize);
+          ctx.strokeRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
         }
         if (color) {
           const luma = 0.2126 * color.rgb[0] + 0.7152 * color.rgb[1] + 0.0722 * color.rgb[2];
@@ -204,18 +239,17 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
           ctx.font = '10px Arial, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(color.code, x * cellSize + cellSize / 2, y * cellSize + cellSize / 2);
+          ctx.fillText(color.code, x * CELL_SIZE + CELL_SIZE / 2, y * CELL_SIZE + CELL_SIZE / 2);
         }
       }
     }
   }, [pattern, palette, showGrid, highlightedColorIds]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    // Ignore click if user was dragging
     if (dragState.current.moved) { dragState.current.moved = false; return; }
     if (!pattern || !onCellClick || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
-    const cellSize = 20 * zoom;
+    const cellSize = CELL_SIZE * zoom;
     const col = Math.floor((e.clientX - rect.left) / cellSize);
     const row = Math.floor((e.clientY - rect.top) / cellSize);
     if (row >= 0 && row < pattern.metadata.height && col >= 0 && col < pattern.metadata.width) {
@@ -224,38 +258,59 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
   };
 
   if (!pattern) return (
-    <div className="flex min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50 text-center">
-      <div className="text-5xl">🧩</div>
-      <p className="mt-4 text-sm text-gray-500">图纸预览区域</p>
+    <div className="flex min-h-[260px] sm:min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 text-center">
+      <div className="text-4xl sm:text-5xl">🧩</div>
+      <p className="mt-3 text-sm text-gray-500">图纸预览区域</p>
       <p className="mt-1 text-xs text-gray-400">请先上传图片并设置参数</p>
     </div>
   );
 
-  const btn = 'px-2.5 py-1 rounded-lg text-sm font-medium transition-colors';
+  const btn = 'inline-flex items-center justify-center min-h-9 min-w-9 px-2.5 rounded-lg text-sm font-medium transition-colors';
 
   return (
-    <div className="space-y-3 p-4">
-      <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
-          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}>−</button>
-        <span className="text-sm text-gray-500 dark:text-gray-400 font-mono min-w-[3rem] text-center">{Math.round(zoom * 100)}%</span>
-        <button onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
-          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}>+</button>
-        <div className="w-px h-5 bg-gray-300 dark:bg-gray-700 mx-1" />
-        <button onClick={() => setShowGrid(g => !g)}
-          className={`${btn} ${showGrid ? 'bg-pink-100 dark:bg-pink-900/50 text-pink-600 dark:text-pink-300' : 'bg-gray-100 dark:bg-gray-800'}`}>
+    <div className="space-y-2.5 sm:space-y-3 p-0.5 sm:p-3">
+      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
+          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}
+          aria-label="缩小"
+        >
+          −
+        </button>
+        <span className="text-xs sm:text-sm text-gray-600 dark:text-gray-400 font-mono min-w-[2.75rem] text-center">{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
+          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}
+          aria-label="放大"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={fitToContainer}
+          className={`${btn} bg-gray-100 text-xs sm:text-sm text-gray-700 hover:bg-gray-200`}
+        >
+          适应
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowGrid(g => !g)}
+          className={`${btn} text-xs sm:text-sm ${showGrid ? 'bg-pink-100 dark:bg-pink-900/50 text-pink-600 dark:text-pink-300' : 'bg-gray-100 dark:bg-gray-800'}`}
+        >
           {showGrid ? '▦' : '▢'} 网格
         </button>
-        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+        <span className="hidden sm:inline text-xs text-gray-400 dark:text-gray-500 ml-auto">
           {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指缩放 · 拖拽移动
         </span>
       </div>
       <div
         ref={wrapRefCb}
-        className="overflow-auto rounded-2xl border border-pink-200 dark:border-pink-900/30 bg-white dark:bg-gray-950 cursor-grab select-none shadow-inner"
-        style={{ maxHeight: '70vh', touchAction: 'none' }}
+        className="overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 dark:border-pink-900/30 bg-white dark:bg-gray-950 cursor-grab select-none shadow-inner"
+        style={{ maxHeight: '65vh', touchAction: 'none' }}
       >
-        <div style={{ width: pattern.metadata.width * 20 * zoom, height: pattern.metadata.height * 20 * zoom }}>
+        <div style={{ width: pattern.metadata.width * CELL_SIZE * zoom, height: pattern.metadata.height * CELL_SIZE * zoom }}>
           <canvas
             ref={canvasRef}
             onClick={handleClick}
@@ -263,6 +318,9 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
           />
         </div>
       </div>
+      <p className="sm:hidden text-center text-[11px] text-gray-400">
+        {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指缩放 · 拖拽移动
+      </p>
     </div>
   );
 }
