@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
 import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
-import { splitBoards, type Board } from '@/lib/utils/board-splitter';
+import { splitBoards } from '@/lib/utils/board-splitter';
 
 const MM_PER_BEAD = 5; // 5mm per bead cell
 

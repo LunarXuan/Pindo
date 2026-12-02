@@ -11,7 +11,8 @@ interface Props { currentPattern: BeadPattern | null; currentPalette: CompiledBe
 
 const BRAND_OPTIONS: Array<{ value: BeadBrand; label: string }> = [
   { value: 'mard', label: 'MARD' }, { value: 'perler', label: 'Perler' }, { value: 'hama', label: 'Hama' },
-  { value: 'artkal-s', label: 'Artkal S' }, { value: 'coco', label: 'COCO' }, { value: 'manman', label: '漫漫' }, { value: 'panpan', label: '盼盼' },
+  { value: 'artkal-s', label: 'Artkal S' }, { value: 'coco', label: 'COCO' }, { value: 'manman', label: '漫漫' },
+  { value: 'panpan', label: '盼盼' }, { value: 'mixiaowo', label: '咪小窝' },
 ];
 
 export default function ColorCodeHighlight({ currentPattern, currentPalette, modeSelector }: Props) {
@@ -36,7 +37,7 @@ export default function ColorCodeHighlight({ currentPattern, currentPalette, mod
     } catch { setMessage('暂时无法稳定读取网格。请确认图片清晰，并在上传前设置正确的宽高颗数。'); }
     finally { setLoading(false); }
   }, [applyPattern, brand, height, width]);
-  const toggleCode = useCallback((id: string) => setActiveIds(previous => { const next = new Set(previous); next.has(id) ? next.delete(id) : next.add(id); return next; }), []);
+  const toggleCode = useCallback((id: string) => setActiveIds(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; }), []);
 
   return <div className="grid gap-5 xl:grid-cols-[520px_1fr]">
     <aside className="space-y-5">
