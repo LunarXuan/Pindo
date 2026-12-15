@@ -302,3 +302,118 @@ export function drawMajorSubGridLines(
 
   ctx.restore();
 }
+
+export interface ExportHeaderSummaryInput {
+  title?: string;
+  width: number;
+  height: number;
+  colorCount: number;
+  beadCount: number;
+}
+
+export interface ExportHeaderSummary {
+  title: string;
+  stats: string;
+  fullText: string;
+}
+
+export function formatExportHeaderSummary(
+  input: ExportHeaderSummaryInput,
+): ExportHeaderSummary {
+  const cleanTitle = (input.title ?? '').trim().replace(/\s+/g, ' ');
+  const stats = `${input.width}×${input.height} ${input.colorCount}色 ${input.beadCount}颗`;
+  return {
+    title: cleanTitle,
+    stats,
+    fullText: cleanTitle ? `${cleanTitle} ${stats}` : stats,
+  };
+}
+
+export function sanitizeFilenameSegment(title?: string): string {
+  return (title ?? '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/\s+/g, '-')
+    .slice(0, 40)
+    .replace(/^-+|-+$/g, '');
+}
+
+export interface ExportHeaderDrawOptions extends ExportHeaderSummaryInput {
+  totalW: number;
+  borderW: number;
+  headerH: number;
+  cellSize: number;
+}
+
+export function drawExportHeaderBar(
+  ctx: CanvasRenderingContext2D,
+  opts: ExportHeaderDrawOptions,
+): void {
+  const { totalW, borderW, headerH, cellSize } = opts;
+  const summary = formatExportHeaderSummary(opts);
+  const maxTextW = Math.max(80, totalW - borderW * 2 - 24);
+  const fontFamily = '"PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif';
+  let fontPx = Math.max(18, Math.round(cellSize * 0.56));
+  const minFontPx = 14;
+  const gapRatio = 0.65;
+
+  const measurePair = (t: string, px: number) => {
+    ctx.font = `700 ${px}px ${fontFamily}`;
+    const titleW = t ? ctx.measureText(t).width : 0;
+    ctx.font = `600 ${px}px ${fontFamily}`;
+    const statsW = ctx.measureText(summary.stats).width;
+    const gap = t ? Math.round(px * gapRatio) : 0;
+    return { titleW, statsW, gap, total: titleW + gap + statsW };
+  };
+
+  let displayTitle = summary.title;
+  let measured = measurePair(displayTitle, fontPx);
+
+  // Shrink font proportionally if the line is wider than canvas
+  if (measured.total > maxTextW) {
+    fontPx = Math.max(minFontPx, Math.floor(fontPx * (maxTextW / measured.total)));
+    measured = measurePair(displayTitle, fontPx);
+  }
+
+  // If still overflowing at minFontPx, truncate only the title and keep stats intact
+  if (displayTitle && measured.total > maxTextW) {
+    let lo = 1;
+    let hi = displayTitle.length;
+    let best = '…';
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const candidate = `${displayTitle.slice(0, mid)}…`;
+      if (measurePair(candidate, fontPx).total <= maxTextW) {
+        best = candidate;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    displayTitle = best;
+    measured = measurePair(displayTitle, fontPx);
+  }
+
+  const centerY = headerH / 2 + 1;
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  if (displayTitle) {
+    const startX = (totalW - measured.total) / 2;
+    ctx.font = `700 ${fontPx}px ${fontFamily}`;
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText(displayTitle, startX, centerY);
+
+    ctx.font = `600 ${fontPx}px ${fontFamily}`;
+    ctx.fillStyle = '#334155';
+    ctx.fillText(summary.stats, startX + measured.titleW + measured.gap, centerY);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.font = `700 ${fontPx}px ${fontFamily}`;
+    ctx.fillStyle = '#1E293B';
+    ctx.fillText(summary.stats, totalW / 2, centerY);
+  }
+
+  ctx.restore();
+}

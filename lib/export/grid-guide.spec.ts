@@ -3,8 +3,11 @@ import {
   classifyGridDivider,
   computeRulerSize,
   drawCoordinateRulers,
+  drawExportHeaderBar,
   drawMajorSubGridLines,
+  formatExportHeaderSummary,
   getGridLineMetrics,
+  sanitizeFilenameSegment,
 } from './grid-guide';
 
 function createMockCtx() {
@@ -45,6 +48,11 @@ function createMockCtx() {
     },
     fillText(text: string, x: number, y: number) {
       texts.push({ text, x, y, fillStyle: String(this.fillStyle), font: this.font });
+    },
+    measureText(text: string) {
+      const match = this.font.match(/(\d+(?:\.\d+)?)px/);
+      const px = match ? Number(match[1]) : 16;
+      return { width: text.length * px * 0.7 };
     },
     beginPath() {
       currentSegments = [];
@@ -161,5 +169,75 @@ describe('drawCoordinateRulers and drawMajorSubGridLines', () => {
     // Outer boundary frame drawn around exact grid bounds
     expect(mock.strokeRects).toHaveLength(1);
     expect(mock.strokeRects[0]).toMatchObject({ x: 50, y: 50, w: 25 * 60, h: 20 * 60 });
+  });
+});
+
+describe('export header bar formatting and rendering', () => {
+  it('formats title + grid dimensions + color count + bead count cleanly', () => {
+    expect(
+      formatExportHeaderSummary({
+        title: '  小熊女孩  ',
+        width: 104,
+        height: 104,
+        colorCount: 25,
+        beadCount: 7716,
+      }),
+    ).toEqual({
+      title: '小熊女孩',
+      stats: '104×104 25色 7716颗',
+      fullText: '小熊女孩 104×104 25色 7716颗',
+    });
+
+    expect(
+      formatExportHeaderSummary({
+        title: '   ',
+        width: 35,
+        height: 42,
+        colorCount: 16,
+        beadCount: 1470,
+      }),
+    ).toEqual({
+      title: '',
+      stats: '35×42 16色 1470颗',
+      fullText: '35×42 16色 1470颗',
+    });
+  });
+
+  it('sanitizes unsafe filename characters in custom titles', () => {
+    expect(sanitizeFilenameSegment('  皮卡丘 / 01:测试*  ')).toBe('皮卡丘-01测试');
+    expect(sanitizeFilenameSegment('   ')).toBe('');
+  });
+
+  it('draws title + stats centered and preserves stats when narrow canvas forces title truncation', () => {
+    const mock = createMockCtx();
+    drawExportHeaderBar(mock.ctx, {
+      totalW: 2200,
+      borderW: 21,
+      headerH: 71,
+      cellSize: 60,
+      title: '小熊女孩',
+      width: 35,
+      height: 42,
+      colorCount: 16,
+      beadCount: 1470,
+    });
+    expect(mock.texts.map(t => t.text)).toEqual(['小熊女孩', '35×42 16色 1470颗']);
+
+    // Narrow canvas with ultra-long title -> title truncated with ellipsis, stats preserved intact
+    const narrow = createMockCtx();
+    drawExportHeaderBar(narrow.ctx, {
+      totalW: 360,
+      borderW: 12,
+      headerH: 50,
+      cellSize: 20,
+      title: '这是一段非常非常非常长的拼豆图纸自定义标题测试文本',
+      width: 104,
+      height: 104,
+      colorCount: 25,
+      beadCount: 7716,
+    });
+    expect(narrow.texts).toHaveLength(2);
+    expect(narrow.texts[0].text.endsWith('…')).toBe(true);
+    expect(narrow.texts[1].text).toBe('104×104 25色 7716颗');
   });
 });

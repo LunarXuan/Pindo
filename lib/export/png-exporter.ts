@@ -2,6 +2,7 @@ import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
 import {
   computeRulerSize,
   drawCoordinateRulers,
+  drawExportHeaderBar,
   drawMajorSubGridLines,
   getGridLineMetrics,
 } from '@/lib/export/grid-guide';
@@ -23,22 +24,28 @@ export async function renderPatternToCanvas(
   showCodes: boolean = false,
   onProgress?: (pct: number) => void,
   showRuler: boolean = true,
+  title?: string,
 ): Promise<HTMLCanvasElement> {
   const { width, height } = pattern.metadata;
-  const maxDimCells = Math.max(width, height) + (showRuler ? 3 : 1);
-  // Clamp cellSize to stay within browser canvas limits (accounting for rulers & border)
-  const maxByDim = Math.floor(MAX_CANVAS_DIM / maxDimCells);
+  const extraWidthCells = showRuler ? 3 : 1;
+  const extraHeightCells = showRuler ? 5 : 3;
+  // Clamp cellSize to stay within browser canvas limits (accounting for header, rulers & border)
+  const maxByDim = Math.floor(
+    MAX_CANVAS_DIM / Math.max(width + extraWidthCells, height + extraHeightCells),
+  );
   const maxByPixels = Math.floor(
-    Math.sqrt(MAX_CANVAS_PIXELS / ((width + (showRuler ? 3 : 1)) * (height + (showRuler ? 3 : 1)))),
+    Math.sqrt(MAX_CANVAS_PIXELS / ((width + extraWidthCells) * (height + extraHeightCells))),
   );
   cellSize = Math.max(4, Math.min(cellSize, maxByDim, maxByPixels));
 
   const colorMap = new Map(palette.map(c => [c.id, c]));
 
-  // Collect used colors for legend
+  // Collect used colors & active bead count for header + legend
   const usedColors = getUsedColorUsage(pattern, colorMap);
+  const totalBeadCount = usedColors.reduce((sum, item) => sum + item.count, 0);
 
   // Layout dimensions
+  const headerH = Math.max(44, Math.round(cellSize * 1.18));
   const borderW = Math.max(2, Math.round(cellSize * 0.35));
   const rulerSize = showRuler ? computeRulerSize(cellSize, Math.max(width, height)) : 0;
   const gridW = width * cellSize;
@@ -48,7 +55,7 @@ export async function renderPatternToCanvas(
   const totalW = frameW + borderW * 2;
   const legendLayout = getLegendLayout(usedColors, totalW, borderW, cellSize);
   const legendH = usedColors.length > 0 ? legendLayout.height : 0;
-  const totalH = frameH + borderW * 2 + legendH;
+  const totalH = headerH + frameH + borderW * 2 + legendH;
 
   const canvas = document.createElement('canvas');
   canvas.width = totalW;
@@ -59,9 +66,22 @@ export async function renderPatternToCanvas(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, totalW, totalH);
 
+  // Top title + summary bar (e.g. "xxx 104×104 25色 7716颗")
+  drawExportHeaderBar(ctx, {
+    totalW,
+    borderW,
+    headerH,
+    cellSize,
+    title,
+    width,
+    height,
+    colorCount: usedColors.length,
+    beadCount: totalBeadCount,
+  });
+
   const font = `${Math.max(8, cellSize * 0.35)}px monospace`;
   const ox = borderW + rulerSize;
-  const oy = borderW + rulerSize;
+  const oy = headerH + borderW + rulerSize;
   const gridMetrics = getGridLineMetrics(cellSize);
 
   // Draw four-sided coordinate rulers before cells so grid frame overlaps crisply
@@ -128,11 +148,11 @@ export async function renderPatternToCanvas(
   // Blue-purple outer border wrapping grid + coordinate rulers
   ctx.strokeStyle = BORDER_COLOR;
   ctx.lineWidth = borderW;
-  ctx.strokeRect(borderW / 2, borderW / 2, totalW - borderW, frameH + borderW);
+  ctx.strokeRect(borderW / 2, headerH + borderW / 2, totalW - borderW, frameH + borderW);
 
   // Required bead colors/count legend at bottom
   if (legendH > 0) {
-    const legendTop = borderW + frameH + borderW + legendLayout.paddingTop;
+    const legendTop = headerH + borderW + frameH + borderW + legendLayout.paddingTop;
     ctx.font = `bold ${legendLayout.fontPx}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
