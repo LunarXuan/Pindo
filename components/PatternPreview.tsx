@@ -23,6 +23,12 @@ import {
   paintCell,
   replaceColorGlobally,
 } from '@/lib/engine/pattern-editor';
+import {
+  computeRulerSize,
+  drawCoordinateRulers,
+  drawMajorSubGridLines,
+  getGridLineMetrics,
+} from '@/lib/export/grid-guide';
 
 export type EditorTool = 'pan' | 'brush' | 'fill' | 'eraser' | 'eyedropper';
 
@@ -258,11 +264,16 @@ export default function PatternPreview({
     };
   }, [editable, onUndo, onRedo]);
 
+  const previewRulerSize = pattern
+    ? computeRulerSize(CELL_SIZE, Math.max(pattern.metadata.width, pattern.metadata.height))
+    : 0;
+
   const fitToContainer = useCallback(() => {
     const el = wrapElRef.current;
     if (!el || !pattern) return;
     const availW = Math.max(160, Math.min(el.clientWidth, window.innerWidth - 36) - 4);
-    const canvasW = pattern.metadata.width * CELL_SIZE;
+    const ruler = computeRulerSize(CELL_SIZE, Math.max(pattern.metadata.width, pattern.metadata.height));
+    const canvasW = pattern.metadata.width * CELL_SIZE + ruler * 2;
     const fitted = Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2)));
     setZoom(fitted);
     el.scrollLeft = 0;
@@ -279,7 +290,8 @@ export default function PatternPreview({
       const el = wrapElRef.current;
       if (!el) return;
       const availW = Math.max(160, Math.min(el.clientWidth, window.innerWidth - 36) - 4);
-      const canvasW = pattern.metadata.width * CELL_SIZE;
+      const ruler = computeRulerSize(CELL_SIZE, Math.max(pattern.metadata.width, pattern.metadata.height));
+      const canvasW = pattern.metadata.width * CELL_SIZE + ruler * 2;
       if (availW > 0 && canvasW > availW) {
         setZoom(Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2))));
       } else {
@@ -309,24 +321,27 @@ export default function PatternPreview({
     onCellClick,
     showQuickTip,
   });
-  latestRef.current = {
-    pattern,
-    editable,
-    activeTool,
-    activeColorId: activeColor?.id ?? '',
-    contiguousErase,
-    globalReplace,
-    spaceHeld,
-    zoom,
-    colorMap,
-    onPatternChange,
-    onStrokeStart,
-    onStrokeEnd,
-    onSelectedColorIdChange,
-    onActiveToolChange,
-    onCellClick,
-    showQuickTip,
-  };
+
+  useEffect(() => {
+    latestRef.current = {
+      pattern,
+      editable,
+      activeTool,
+      activeColorId: activeColor?.id ?? '',
+      contiguousErase,
+      globalReplace,
+      spaceHeld,
+      zoom,
+      colorMap,
+      onPatternChange,
+      onStrokeStart,
+      onStrokeEnd,
+      onSelectedColorIdChange,
+      onActiveToolChange,
+      onCellClick,
+      showQuickTip,
+    };
+  });
 
   const clientToCell = useCallback((clientX: number, clientY: number): [number, number] | null => {
     const canvas = canvasRef.current;
@@ -334,8 +349,11 @@ export default function PatternPreview({
     if (!canvas || !pat) return null;
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const col = Math.floor(((clientX - rect.left) / rect.width) * pat.metadata.width);
-    const row = Math.floor(((clientY - rect.top) / rect.height) * pat.metadata.height);
+    const ruler = computeRulerSize(CELL_SIZE, Math.max(pat.metadata.width, pat.metadata.height));
+    const canvasX = ((clientX - rect.left) / rect.width) * canvas.width;
+    const canvasY = ((clientY - rect.top) / rect.height) * canvas.height;
+    const col = Math.floor((canvasX - ruler) / CELL_SIZE);
+    const row = Math.floor((canvasY - ruler) / CELL_SIZE);
     if (row < 0 || row >= pat.metadata.height || col < 0 || col >= pat.metadata.width) {
       return null;
     }
@@ -725,22 +743,40 @@ export default function PatternPreview({
     [clientToCell, applySingleTapTool, applyStrokeSegment]
   );
 
-  // Render bead pattern + checkerboard empty cells + optional hover target outline
+  // Render coordinate rulers + bead pattern + checkerboard empty cells + 5/10 grid lines + optional hover reticle
   useEffect(() => {
     if (!pattern || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const { width, height } = pattern.metadata;
-    canvas.width = width * CELL_SIZE;
-    canvas.height = height * CELL_SIZE;
+    const rulerSize = computeRulerSize(CELL_SIZE, Math.max(width, height));
+    const gridMetrics = getGridLineMetrics(CELL_SIZE);
+    const totalW = width * CELL_SIZE + rulerSize * 2;
+    const totalH = height * CELL_SIZE + rulerSize * 2;
+    canvas.width = totalW;
+    canvas.height = totalH;
     const ctx = canvas.getContext('2d')!;
     const hasHighlightFilter = Boolean(highlightedColorIds && highlightedColorIds.size > 0);
     const half = CELL_SIZE / 2;
 
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, totalW, totalH);
+
+    // Four-sided coordinate rulers (always on; highlights hovered row/col on desktop)
+    drawCoordinateRulers(ctx, {
+      ox: rulerSize,
+      oy: rulerSize,
+      width,
+      height,
+      cellSize: CELL_SIZE,
+      rulerSize,
+      highlightCell: hoverCell,
+    });
+
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const cell = pattern.cells[y][x];
-        const px = x * CELL_SIZE;
-        const py = y * CELL_SIZE;
+        const px = rulerSize + x * CELL_SIZE;
+        const py = rulerSize + y * CELL_SIZE;
 
         if (cell.isEmpty) {
           // Crisp 2x2 light checkerboard for empty bead slots
@@ -754,8 +790,8 @@ export default function PatternPreview({
             ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
           }
           if (showGrid) {
-            ctx.strokeStyle = 'rgba(0,0,0,0.09)';
-            ctx.lineWidth = 0.75;
+            ctx.strokeStyle = 'rgba(15,23,42,0.09)';
+            ctx.lineWidth = gridMetrics.cellLineWidth;
             ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
           }
           continue;
@@ -770,8 +806,8 @@ export default function PatternPreview({
           ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
         }
         if (showGrid) {
-          ctx.strokeStyle = 'rgba(0,0,0,0.18)';
-          ctx.lineWidth = 0.75;
+          ctx.strokeStyle = 'rgba(15,23,42,0.18)';
+          ctx.lineWidth = gridMetrics.cellLineWidth;
           ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
         }
         if (showCodes && color) {
@@ -791,12 +827,27 @@ export default function PatternPreview({
       }
     }
 
+    // Tiered 5-cell & 10-cell divider lines matching exported PNG
+    if (showGrid) {
+      drawMajorSubGridLines(ctx, {
+        ox: rulerSize,
+        oy: rulerSize,
+        width,
+        height,
+        cellSize: CELL_SIZE,
+      });
+    } else {
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rulerSize, rulerSize, width * CELL_SIZE, height * CELL_SIZE);
+    }
+
     // Draw crisp hover crosshair reticle when an edit tool is active on desktop
     if (editable && activeTool !== 'pan' && !spaceHeld && hoverCell) {
       const [hr, hc] = hoverCell;
       if (hr >= 0 && hr < height && hc >= 0 && hc < width) {
-        const px = hc * CELL_SIZE;
-        const py = hr * CELL_SIZE;
+        const px = rulerSize + hc * CELL_SIZE;
+        const py = rulerSize + hr * CELL_SIZE;
         ctx.strokeStyle = '#EC4899';
         ctx.lineWidth = 2;
         ctx.strokeRect(px + 1, py + 1, CELL_SIZE - 2, CELL_SIZE - 2);
@@ -1148,8 +1199,8 @@ export default function PatternPreview({
       >
         <div
           style={{
-            width: pattern.metadata.width * CELL_SIZE * zoom,
-            height: pattern.metadata.height * CELL_SIZE * zoom,
+            width: (pattern.metadata.width * CELL_SIZE + previewRulerSize * 2) * zoom,
+            height: (pattern.metadata.height * CELL_SIZE + previewRulerSize * 2) * zoom,
           }}
         >
           <canvas

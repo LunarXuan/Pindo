@@ -152,7 +152,10 @@ export default function Home() {
   const [initialPattern, setInitialPattern] = useState<BeadPattern | null>(null);
   const strokeStartSnapshotRef = useRef<BeadPattern | null>(null);
   const patternRef = useRef<BeadPattern | null>(null);
-  patternRef.current = pattern;
+
+  useEffect(() => {
+    patternRef.current = pattern;
+  }, [pattern]);
 
   const genId = useRef(0);
 
@@ -607,6 +610,7 @@ export default function Home() {
     contrast,
     dithering,
     generate,
+    height,
     lowResOptimize,
     maxColors,
     outlineColorMode,

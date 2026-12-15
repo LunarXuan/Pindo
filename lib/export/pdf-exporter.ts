@@ -122,6 +122,42 @@ export function exportPdf(opts: PdfExportOptions): jsPDF {
       }
     }
 
+    // Draw 5-cell sub-major & 10-cell major divider lines
+    const bGridW = bCols * cellMM;
+    const bGridH = bRows * cellMM;
+    for (let c = 5; c < bCols; c += 5) {
+      const isMajor = c % 10 === 0;
+      doc.setDrawColor(isMajor ? 20 : 80);
+      doc.setLineWidth(isMajor ? 0.45 : 0.25);
+      doc.line(offsetX + c * cellMM, offsetY, offsetX + c * cellMM, offsetY + bGridH);
+    }
+    for (let r = 5; r < bRows; r += 5) {
+      const isMajor = r % 10 === 0;
+      doc.setDrawColor(isMajor ? 20 : 80);
+      doc.setLineWidth(isMajor ? 0.45 : 0.25);
+      doc.line(offsetX, offsetY + r * cellMM, offsetX + bGridW, offsetY + r * cellMM);
+    }
+
+    // Draw four-sided coordinate ruler labels (1-indexed global coordinates)
+    const startCol = board.col * boardSize;
+    const startRow = board.row * boardSize;
+    const rulerFont = Math.max(4, Math.min(7, cellMM * 0.95));
+    doc.setFontSize(rulerFont);
+    for (let c = 0; c < bCols; c++) {
+      const num = startCol + c + 1;
+      const cx = offsetX + (c + 0.5) * cellMM;
+      doc.setTextColor(num % 10 === 0 ? 15 : num % 5 === 0 ? 55 : 110);
+      doc.text(String(num), cx, offsetY - 1.5, { align: 'center' });
+      doc.text(String(num), cx, offsetY + bGridH + 3.2, { align: 'center' });
+    }
+    for (let r = 0; r < bRows; r++) {
+      const num = startRow + r + 1;
+      const cy = offsetY + (r + 0.5) * cellMM + 0.8;
+      doc.setTextColor(num % 10 === 0 ? 15 : num % 5 === 0 ? 55 : 110);
+      doc.text(String(num), offsetX - 1.8, cy, { align: 'right' });
+      doc.text(String(num), offsetX + bGridW + 1.8, cy, { align: 'left' });
+    }
+
     // Corner crosshairs for alignment
     drawCrosshair(doc, offsetX, offsetY);
     drawCrosshair(doc, offsetX + bCols * cellMM, offsetY);

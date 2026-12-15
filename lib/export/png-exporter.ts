@@ -1,11 +1,15 @@
 import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
+import {
+  computeRulerSize,
+  drawCoordinateRulers,
+  drawMajorSubGridLines,
+  getGridLineMetrics,
+} from '@/lib/export/grid-guide';
 
 const ROWS_PER_CHUNK = 8;
 const MAX_CANVAS_DIM = 16384;
 const MAX_CANVAS_PIXELS = 268435456; // 256M
-const BOARD_SIZE = 29;
 const BORDER_COLOR = '#6870B8'; // blue-purple border
-const SUB_GRID = 5; // thicker line every N cells
 
 function yieldFrame(): Promise<void> {
   return new Promise(r => requestAnimationFrame(() => r()));
@@ -18,12 +22,16 @@ export async function renderPatternToCanvas(
   showGrid: boolean = true,
   showCodes: boolean = false,
   onProgress?: (pct: number) => void,
+  showRuler: boolean = true,
 ): Promise<HTMLCanvasElement> {
   const { width, height } = pattern.metadata;
-  // Clamp cellSize to stay within browser canvas limits
-  const maxByDim = Math.floor(MAX_CANVAS_DIM / Math.max(width, height));
-  const maxByPixels = Math.floor(Math.sqrt(MAX_CANVAS_PIXELS / (width * height)));
-  cellSize = Math.min(cellSize, maxByDim, maxByPixels);
+  const maxDimCells = Math.max(width, height) + (showRuler ? 3 : 1);
+  // Clamp cellSize to stay within browser canvas limits (accounting for rulers & border)
+  const maxByDim = Math.floor(MAX_CANVAS_DIM / maxDimCells);
+  const maxByPixels = Math.floor(
+    Math.sqrt(MAX_CANVAS_PIXELS / ((width + (showRuler ? 3 : 1)) * (height + (showRuler ? 3 : 1)))),
+  );
+  cellSize = Math.max(4, Math.min(cellSize, maxByDim, maxByPixels));
 
   const colorMap = new Map(palette.map(c => [c.id, c]));
 
@@ -31,13 +39,16 @@ export async function renderPatternToCanvas(
   const usedColors = getUsedColorUsage(pattern, colorMap);
 
   // Layout dimensions
-  const borderW = Math.max(2, Math.round(cellSize * 0.4));
+  const borderW = Math.max(2, Math.round(cellSize * 0.35));
+  const rulerSize = showRuler ? computeRulerSize(cellSize, Math.max(width, height)) : 0;
   const gridW = width * cellSize;
   const gridH = height * cellSize;
-  const totalW = gridW + borderW * 2;
+  const frameW = gridW + rulerSize * 2;
+  const frameH = gridH + rulerSize * 2;
+  const totalW = frameW + borderW * 2;
   const legendLayout = getLegendLayout(usedColors, totalW, borderW, cellSize);
   const legendH = usedColors.length > 0 ? legendLayout.height : 0;
-  const totalH = gridH + borderW * 2 + legendH;
+  const totalH = frameH + borderW * 2 + legendH;
 
   const canvas = document.createElement('canvas');
   canvas.width = totalW;
@@ -49,7 +60,21 @@ export async function renderPatternToCanvas(
   ctx.fillRect(0, 0, totalW, totalH);
 
   const font = `${Math.max(8, cellSize * 0.35)}px monospace`;
-  const ox = borderW, oy = borderW;
+  const ox = borderW + rulerSize;
+  const oy = borderW + rulerSize;
+  const gridMetrics = getGridLineMetrics(cellSize);
+
+  // Draw four-sided coordinate rulers before cells so grid frame overlaps crisply
+  if (showRuler && rulerSize > 0) {
+    drawCoordinateRulers(ctx, {
+      ox,
+      oy,
+      width,
+      height,
+      cellSize,
+      rulerSize,
+    });
+  }
 
   // Draw cells
   for (let y0 = 0; y0 < height; y0 += ROWS_PER_CHUNK) {
@@ -62,8 +87,8 @@ export async function renderPatternToCanvas(
           ctx.fillStyle = '#F8FAFC';
           ctx.fillRect(px, py, cellSize, cellSize);
           if (showGrid) {
-            ctx.strokeStyle = 'rgba(0,0,0,0.12)';
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(15,23,42,0.12)';
+            ctx.lineWidth = gridMetrics.cellLineWidth;
             ctx.strokeRect(px, py, cellSize, cellSize);
           }
           continue;
@@ -72,8 +97,8 @@ export async function renderPatternToCanvas(
         ctx.fillStyle = color?.hex ?? '#FF00FF';
         ctx.fillRect(px, py, cellSize, cellSize);
         if (showGrid) {
-          ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(15,23,42,0.22)';
+          ctx.lineWidth = gridMetrics.cellLineWidth;
           ctx.strokeRect(px, py, cellSize, cellSize);
         }
         if (showCodes && color && cellSize >= 16) {
@@ -89,57 +114,25 @@ export async function renderPatternToCanvas(
     if (y0 + ROWS_PER_CHUNK < height) await yieldFrame();
   }
 
-  // Sub-grid lines (every SUB_GRID cells) + Board separator lines
+  // Tiered divider lines: subtle bold every 5 cells, heavy bold every 10 cells, plus crisp grid frame
   if (showGrid) {
-    // Sub-grid lines (medium thickness)
-    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-    ctx.lineWidth = Math.max(1, cellSize * 0.04);
-    for (let bx = SUB_GRID; bx < width; bx += SUB_GRID) {
-      if (bx % BOARD_SIZE === 0) continue; // skip board lines
-      const px = ox + bx * cellSize;
-      ctx.beginPath();
-      ctx.moveTo(px, oy);
-      ctx.lineTo(px, oy + gridH);
-      ctx.stroke();
-    }
-    for (let by = SUB_GRID; by < height; by += SUB_GRID) {
-      if (by % BOARD_SIZE === 0) continue;
-      const py = oy + by * cellSize;
-      ctx.beginPath();
-      ctx.moveTo(ox, py);
-      ctx.lineTo(ox + gridW, py);
-      ctx.stroke();
-    }
-
-    // Board separator lines (thickest)
-    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.lineWidth = Math.max(2, cellSize * 0.08);
-    // Vertical board lines
-    for (let bx = 0; bx <= width; bx += BOARD_SIZE) {
-      const px = ox + Math.min(bx, width) * cellSize;
-      ctx.beginPath();
-      ctx.moveTo(px, oy);
-      ctx.lineTo(px, oy + gridH);
-      ctx.stroke();
-    }
-    // Horizontal board lines
-    for (let by = 0; by <= height; by += BOARD_SIZE) {
-      const py = oy + Math.min(by, height) * cellSize;
-      ctx.beginPath();
-      ctx.moveTo(ox, py);
-      ctx.lineTo(ox + gridW, py);
-      ctx.stroke();
-    }
+    drawMajorSubGridLines(ctx, {
+      ox,
+      oy,
+      width,
+      height,
+      cellSize,
+    });
   }
 
-  // Blue-purple border
+  // Blue-purple outer border wrapping grid + coordinate rulers
   ctx.strokeStyle = BORDER_COLOR;
   ctx.lineWidth = borderW;
-  ctx.strokeRect(borderW / 2, borderW / 2, totalW - borderW, gridH + borderW);
+  ctx.strokeRect(borderW / 2, borderW / 2, totalW - borderW, frameH + borderW);
 
   // Required bead colors/count legend at bottom
   if (legendH > 0) {
-    const legendTop = oy + gridH + borderW + legendLayout.paddingTop;
+    const legendTop = borderW + frameH + borderW + legendLayout.paddingTop;
     ctx.font = `bold ${legendLayout.fontPx}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -246,6 +239,9 @@ export function downloadBlob(blob: Blob, filename: string): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
