@@ -38,7 +38,9 @@ function diffuseErrorLinear<T>(
 
   const spread = (x: number, y: number, er: number, eg: number, eb: number, weight: number) => {
     if (x < 0 || x >= width || y < 0 || y >= height) return;
-    const o = (y * width + x) * 3;
+    const targetIdx = y * width + x;
+    if (pixels[targetIdx]?.empty) return;
+    const o = targetIdx * 3;
     buf[o] = clamp(buf[o] + er * weight, -0.5, 1.5);
     buf[o + 1] = clamp(buf[o + 1] + eg * weight, -0.5, 1.5);
     buf[o + 2] = clamp(buf[o + 2] + eb * weight, -0.5, 1.5);
@@ -53,6 +55,10 @@ function diffuseErrorLinear<T>(
 
     for (let x = xStart; x !== xEnd; x += dx) {
       const i = y * width + x;
+      if (pixels[i]?.empty) {
+        results[i] = matchFn({ r: 0, g: 0, b: 0, empty: true }).value;
+        continue;
+      }
       const o = i * 3;
       const lr = clamp(buf[o], 0, 1);
       const lg = clamp(buf[o + 1], 0, 1);
@@ -104,6 +110,10 @@ function orderedBayer<T>(
       const i = y * width + x;
       const offset = rowMatrix[x & 3] * spreadSrgb;
       const p = pixels[i];
+      if (p?.empty) {
+        results[i] = matchFn(p);
+        continue;
+      }
       results[i] = matchFn({
         r: clamp(Math.round(p.r + offset), 0, 255),
         g: clamp(Math.round(p.g + offset), 0, 255),

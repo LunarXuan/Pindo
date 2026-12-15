@@ -75,11 +75,12 @@ Choose the rendering texture that best matches your source artwork—from flat a
 | Mode / Capability | What It Does |
 | --- | --- |
 | **Image to Pattern** | Converts photos, illustrations, and pixel art into numbered charts with 3 creative presets (`Realistic`, `Dominant`, `Crisp`), subject auto-cropping, and noise cleanup. |
+| **Solid Background Removal & Contour Outline** | Optional border-connected Flood-Fill background removal (with tolerance tuning, freeing palette slots) plus pixel-art contour outlining (`Inset Fringe Cleanup` or `Outset Sticker Border` in Black, White, Smart Dark, or Custom code). |
+| **Interactive Cell Editor** | Built-in 5-tool canvas workbench (`Pan`, `Brush`, `Fill / Global Replace`, `Eraser / Contiguous Erase`, `Eyedropper`), dual-scope palette search drawer, and 40-step stroke-grouped Undo/Redo. |
 | **Pattern Recognition** | Detects printed grids (or divides cleanly by bead count), strips center text interference, normalizes mild paper lighting cast, and maps cells to your chosen brand palette. |
-| **Color-Code Highlight** | Uploads any existing pattern and highlights one or multiple color codes interactively—ideal for fast bead placement without losing track. |
-| **Palette & Series Filters** | Include or exclude entire color series (e.g. `A`, `C`, `G`, `H`) or specific bead codes based on the beads you actually own. |
-| **Pegboard Sizing & Stats** | Configure exact width/height in beads (1–200), lock aspect ratio, and automatically compute required `29×29` pegboards and per-color counts. |
-| **Export & Focus Mode** | Export high-resolution PNG charts with gridlines, codes, and color legend, or switch to `/focus` for distraction-free bead assembly. |
+| **Color-Code Highlight & Auto-Remap** | Highlights one or multiple color codes interactively and lets chart-only users exclude missing series/codes on the fly—automatically remapping them to the nearest available beads. |
+| **Bead Sizing & Effective Counts** | Configure exact width/height in beads (1–200), lock aspect ratio, and track live distinct color counts, effective bead totals, and saved empty-background beads. |
+| **Export & Focus Mode** | Export high-resolution PNG / PDF charts and CSV BOMs with gridlines, codes, and color legend, or switch to `/focus` for distraction-free bead assembly. |
 | **Cross-Platform Local** | Static web app, PWA offline assets, 1-click Windows launcher (`启动 Pindo.cmd`), and Capacitor 8 Android packaging support. |
 
 ---

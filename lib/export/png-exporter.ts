@@ -57,8 +57,18 @@ export async function renderPatternToCanvas(
     for (let y = y0; y < yEnd; y++) {
       for (let x = 0; x < width; x++) {
         const cell = pattern.cells[y][x];
-        const color = colorMap.get(cell.colorId);
         const px = ox + x * cellSize, py = oy + y * cellSize;
+        if (cell.isEmpty) {
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillRect(px, py, cellSize, cellSize);
+          if (showGrid) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px, py, cellSize, cellSize);
+          }
+          continue;
+        }
+        const color = colorMap.get(cell.colorId);
         ctx.fillStyle = color?.hex ?? '#FF00FF';
         ctx.fillRect(px, py, cellSize, cellSize);
         if (showGrid) {
@@ -170,8 +180,10 @@ function getUsedColorUsage(
 ): UsedColor[] {
   const counts = new Map<string, number>();
   for (const row of pattern.cells)
-    for (const cell of row)
+    for (const cell of row) {
+      if (cell.isEmpty || !cell.colorId) continue;
       counts.set(cell.colorId, (counts.get(cell.colorId) ?? 0) + 1);
+    }
   return [...counts.entries()]
     .map(([id, count]) => {
       const color = colorMap.get(id);

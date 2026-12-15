@@ -28,12 +28,14 @@ export function majorityFilter(
   const output = cells.map(row => row.map(cell => ({ ...cell })));
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
+      if (cells[y][x].isEmpty) continue;
       if (strokeMask && strokeMask[y * width + x]) continue;
       const counts = new Map<string, number>();
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           const ny = y + dy, nx = x + dx;
           if (ny >= 0 && ny < height && nx >= 0 && nx < width) {
+            if (cells[ny][nx].isEmpty) continue;
             const id = cells[ny][nx].colorId;
             counts.set(id, (counts.get(id) ?? 0) + 1);
           }
@@ -68,6 +70,10 @@ export function removeIsolatedNoise(
     if (visited[start]) continue;
 
     const [startRow, startCol] = indexToCoord(start, width);
+    if (cells[startRow][startCol].isEmpty) {
+      visited[start] = 1;
+      continue;
+    }
     const targetColor = source[startRow][startCol];
     const queue: number[] = [start];
     const component: number[] = [];
@@ -81,6 +87,7 @@ export function removeIsolatedNoise(
       for (const [nr, nc] of neighbors4(row, col, width, height)) {
         const nIdx = coordToIndex(nr, nc, width);
         if (visited[nIdx]) continue;
+        if (cells[nr][nc].isEmpty) continue;
         if (source[nr][nc] !== targetColor) continue;
         visited[nIdx] = 1;
         queue.push(nIdx);
@@ -95,6 +102,7 @@ export function removeIsolatedNoise(
     for (const idx of component) {
       const [row, col] = indexToCoord(idx, width);
       for (const [nr, nc] of neighbors4(row, col, width, height)) {
+        if (cells[nr][nc].isEmpty) continue;
         const colorId = source[nr][nc];
         if (colorId === targetColor) continue;
         neighborCount.set(colorId, (neighborCount.get(colorId) ?? 0) + 1);

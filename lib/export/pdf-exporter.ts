@@ -30,6 +30,11 @@ export function exportPdf(opts: PdfExportOptions): jsPDF {
     for (let r = 0; r < height; r++) {
       for (let c = 0; c < width; c++) {
         const cell = pattern.cells[r][c];
+        if (cell.isEmpty) {
+          doc.setFillColor(250, 250, 252);
+          doc.rect(ox + c * overviewCell, oy + r * overviewCell, overviewCell, overviewCell, 'F');
+          continue;
+        }
         const color = colorMap.get(cell.colorId);
         const hex = color?.hex ?? '#FF00FF';
         const rgb = hexToRgbArr(hex);
@@ -85,8 +90,16 @@ export function exportPdf(opts: PdfExportOptions): jsPDF {
     for (let r = 0; r < bRows; r++) {
       for (let c = 0; c < bCols; c++) {
         const cell = board.cells[r][c];
-        const color = colorMap.get(cell.colorId);
         const x = offsetX + c * cellMM, y = offsetY + r * cellMM;
+        if (cell.isEmpty) {
+          doc.setFillColor(255, 255, 255);
+          doc.rect(x, y, cellMM, cellMM, 'F');
+          doc.setDrawColor(215, 215, 220);
+          doc.setLineWidth(0.1);
+          doc.rect(x, y, cellMM, cellMM, 'S');
+          continue;
+        }
+        const color = colorMap.get(cell.colorId);
 
         // Fill
         const hex = color?.hex ?? '#FF00FF';

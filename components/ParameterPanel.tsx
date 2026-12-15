@@ -1,9 +1,11 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
+import { PenTool, Search, Sparkles } from 'lucide-react';
 import type { BeadBrand, CompiledBeadColor, DitheringMode } from '@/lib/types/bead';
 import type { BackgroundMode } from '@/lib/engine/image-loader';
 import type { CreativeMode } from '@/lib/engine/creative-mode';
+import type { OutlineColorStrategy, OutlinePositionMode } from '@/lib/engine/pattern-outline';
 import { CREATIVE_MODE_SETTINGS } from '@/lib/engine/creative-mode';
 import { getAvailableBrands } from '@/lib/data/palettes/loader';
 import { Label } from '@/components/ui/label';
@@ -20,6 +22,13 @@ interface Props {
   height: number;
   dithering: DitheringMode;
   background: BackgroundMode;
+  removeSolidBg: boolean;
+  bgTolerance: number;
+  outlineEnabled: boolean;
+  outlineMode: OutlinePositionMode;
+  outlineColorMode: OutlineColorStrategy;
+  outlineCustomColorId: string;
+  activeBeadCount?: number | null;
   maxColors: number;
   lockRatio: boolean;
   aspectRatio: number;
@@ -34,6 +43,12 @@ interface Props {
   onHeightChange: (h: number) => void;
   onDitheringChange: (d: DitheringMode) => void;
   onBackgroundChange: (bg: BackgroundMode) => void;
+  onRemoveSolidBgChange: (v: boolean) => void;
+  onBgToleranceChange: (v: number) => void;
+  onOutlineEnabledChange: (v: boolean) => void;
+  onOutlineModeChange: (v: OutlinePositionMode) => void;
+  onOutlineColorModeChange: (v: OutlineColorStrategy) => void;
+  onOutlineCustomColorIdChange: (id: string) => void;
   onMaxColorsChange: (v: number) => void;
   onLockRatioChange: (v: boolean) => void;
   onCreativeModeChange: (v: CreativeMode) => void;
@@ -95,12 +110,25 @@ export default function ParameterPanel(props: Props) {
   const brands = getAvailableBrands();
   const [showSeries, setShowSeries] = useState(false);
   const [colorInput, setColorInput] = useState('');
+  const [outlineSearch, setOutlineSearch] = useState('');
 
-  const boardSize = 29;
-  const boardCols = Math.ceil(props.width / boardSize);
-  const boardRows = Math.ceil(props.height / boardSize);
-  const boardCount = boardCols * boardRows;
-  const totalBeads = props.width * props.height;
+  const customOutlineCandidates = useMemo(() => {
+    const q = outlineSearch.trim().toUpperCase();
+    const sorted = [...props.fullPalette].sort((a, b) =>
+      a.code.localeCompare(b.code, 'zh-Hans-CN', { numeric: true })
+    );
+    if (!q) return sorted.slice(0, 36);
+    return sorted.filter(c => c.code.toUpperCase().includes(q) || c.name.toUpperCase().includes(q)).slice(0, 36);
+  }, [props.fullPalette, outlineSearch]);
+
+  const selectedCustomOutlineColor = useMemo(
+    () => props.fullPalette.find(c => c.id === props.outlineCustomColorId) ?? props.fullPalette[0] ?? null,
+    [props.fullPalette, props.outlineCustomColorId]
+  );
+
+  const gridTotal = props.width * props.height;
+  const effectiveBeads = typeof props.activeBeadCount === 'number' ? props.activeBeadCount : gridTotal;
+  const savedBeads = Math.max(0, gridTotal - effectiveBeads);
 
   const seriesList = useMemo(() => {
     return [...new Set(props.fullPalette.map(c => codeSeries(c.code)).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
@@ -180,17 +208,221 @@ export default function ParameterPanel(props: Props) {
             </div>
           )}
 
-          <div className="space-y-2">
-            <Label>背景</Label>
-            <Select value={props.background} onValueChange={v => props.onBackgroundChange(v as BackgroundMode)}>
-              <SelectTrigger className="h-11 bg-white"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="white">白色</SelectItem>
-                <SelectItem value="black">黑色</SelectItem>
-                <SelectItem value="transparent">透明</SelectItem>
-              </SelectContent>
-            </Select>
+          {!props.recognitionMode && (
+            <div className="space-y-2">
+              <Label>透明底填充</Label>
+              <Select
+                value={props.background}
+                onValueChange={v => props.onBackgroundChange(v as BackgroundMode)}
+                disabled={props.removeSolidBg}
+              >
+                <SelectTrigger className="h-11 bg-white"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="white">白色</SelectItem>
+                  <SelectItem value="black">黑色</SelectItem>
+                  <SelectItem value="transparent">保留透明</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+
+        {/* User-controlled solid background removal card */}
+        <div
+          className={`rounded-xl border px-3.5 py-3 transition ${
+            props.removeSolidBg
+              ? 'border-emerald-200 bg-emerald-50/50'
+              : 'border-gray-200 bg-gray-50/70'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
+                <Sparkles className={`h-4 w-4 shrink-0 ${props.removeSolidBg ? 'text-emerald-600' : 'text-pink-500'}`} />
+                <span>去除纯色背景</span>
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-gray-500">
+                自动识别四边主色，将外围连通背景转为空豆（保留主体内部同色区域）
+              </p>
+            </div>
+            <Switch
+              checked={props.removeSolidBg}
+              onCheckedChange={props.onRemoveSolidBgChange}
+              aria-label="去除纯色背景"
+            />
           </div>
+
+          {props.removeSolidBg && (
+            <div className="mt-3 space-y-2 border-t border-emerald-200/70 pt-3">
+              <div className="flex items-center justify-between text-xs text-gray-700">
+                <span className="font-medium">边缘色差容差：<b className="text-emerald-700">{props.bgTolerance}</b></span>
+                {props.bgTolerance !== 22 && (
+                  <button
+                    type="button"
+                    onClick={() => props.onBgToleranceChange(22)}
+                    className="rounded px-1.5 py-0.5 text-emerald-700 hover:bg-emerald-100"
+                  >
+                    恢复默认 (22)
+                  </button>
+                )}
+              </div>
+              <Slider
+                min={5}
+                max={65}
+                step={1}
+                value={[props.bgTolerance]}
+                onValueChange={([v]) => props.onBgToleranceChange(v)}
+              />
+              <p className="text-[11px] leading-4 text-gray-500">
+                调大可清掉 JPG 压缩杂边；封闭在轮廓内部的纯色块可在右侧预览用「橡皮 → 区域连擦」一键点除。
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* User-controlled Subject Contour Outline card */}
+        <div
+          className={`rounded-xl border px-3.5 py-3 transition ${
+            props.outlineEnabled
+              ? 'border-pink-200 bg-pink-50/45'
+              : 'border-gray-200 bg-gray-50/70'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
+                <PenTool className={`h-4 w-4 shrink-0 ${props.outlineEnabled ? 'text-pink-600' : 'text-gray-500'}`} />
+                <span>主体轮廓描边</span>
+              </div>
+              <p className="mt-0.5 text-xs leading-relaxed text-gray-500">
+                将主体边缘零碎过渡杂色收敛为统一勾边，或添加贴纸包边
+              </p>
+            </div>
+            <Switch
+              checked={props.outlineEnabled}
+              onCheckedChange={props.onOutlineEnabledChange}
+              aria-label="主体轮廓描边"
+            />
+          </div>
+
+          {props.outlineEnabled && (
+            <div className="mt-3 space-y-3 border-t border-pink-200/70 pt-3">
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-gray-700">描边方式</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        mode: 'inset',
+                        label: '收敛边缘杂色',
+                        desc: '统一主体最外圈豆色，不增加尺寸',
+                      },
+                      {
+                        mode: 'outset',
+                        label: '外扩贴纸包边',
+                        desc: '在外侧包 1 圈边框，保留内部细节',
+                      },
+                    ] as const
+                  ).map(item => (
+                    <button
+                      key={item.mode}
+                      type="button"
+                      title={item.desc}
+                      onClick={() => props.onOutlineModeChange(item.mode)}
+                      className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                        props.outlineMode === item.mode
+                          ? 'border-pink-500 bg-white text-pink-700 shadow-sm'
+                          : 'border-gray-200 bg-white/70 text-gray-700 hover:border-pink-300'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{item.label}</div>
+                      <div className="mt-0.5 text-[11px] text-gray-500">{item.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-medium text-gray-700">描边颜色</div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'black', label: '黑色', dot: '#111827' },
+                      { id: 'white', label: '白色', dot: '#FFFFFF' },
+                      { id: 'auto', label: '智能深色', dot: 'linear-gradient(135deg,#7c2d12,#1e3a8a)' },
+                      { id: 'custom', label: '自选色号', dot: selectedCustomOutlineColor?.hex ?? '#EC4899' },
+                    ] as const
+                  ).map(opt => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        props.onOutlineColorModeChange(opt.id);
+                        if (opt.id === 'custom' && !props.outlineCustomColorId && props.fullPalette[0]) {
+                          props.onOutlineCustomColorIdChange(props.fullPalette[0].id);
+                        }
+                      }}
+                      className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-medium transition ${
+                        props.outlineColorMode === opt.id
+                          ? 'border-pink-500 bg-white text-pink-700 shadow-sm'
+                          : 'border-gray-200 bg-white/75 text-gray-700 hover:border-pink-300'
+                      }`}
+                    >
+                      <span
+                        className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
+                        style={{ background: opt.dot }}
+                      />
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {props.outlineColorMode === 'custom' && (
+                <div className="space-y-2 rounded-lg border border-pink-100 bg-white p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                      <input
+                        value={outlineSearch}
+                        onChange={e => setOutlineSearch(e.target.value)}
+                        placeholder="搜索描边色号 (如 H07 / F11)..."
+                        className="h-8 w-full rounded-md border border-gray-200 pl-7 pr-2 text-xs outline-none focus:border-pink-400"
+                      />
+                    </div>
+                    {selectedCustomOutlineColor && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-pink-50 px-2 py-1 text-xs font-semibold text-pink-700">
+                        <span
+                          className="h-3.5 w-3.5 rounded border border-black/15"
+                          style={{ backgroundColor: selectedCustomOutlineColor.hex }}
+                        />
+                        {selectedCustomOutlineColor.code}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid max-h-24 grid-cols-6 gap-1 overflow-y-auto sm:grid-cols-9">
+                    {customOutlineCandidates.map(c => {
+                      const luma = 0.2126 * c.rgb[0] + 0.7152 * c.rgb[1] + 0.0722 * c.rgb[2];
+                      const active = selectedCustomOutlineColor?.id === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => props.onOutlineCustomColorIdChange(c.id)}
+                          style={{ backgroundColor: c.hex, color: luma < 145 ? '#FFF' : '#111827' }}
+                          className={`flex h-7 items-center justify-center rounded border text-[11px] font-bold ${
+                            active ? 'border-pink-500 ring-2 ring-pink-400' : 'border-black/15'
+                          }`}
+                        >
+                          {c.code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {!props.recognitionMode && (
@@ -312,14 +544,20 @@ export default function ParameterPanel(props: Props) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
           <label className="flex cursor-pointer items-center gap-2">
             <Switch checked={props.lockRatio} onCheckedChange={props.onLockRatioChange} />
             锁定比例
           </label>
-          <span>拼版尺寸：{boardSize}×{boardSize}</span>
-          <span>所需拼版：<b>{boardCount}</b> 块</span>
-          <span>总颗数：<b>{totalBeads.toLocaleString()}</b> 颗</span>
+          <span>网格尺寸：<b>{props.width}×{props.height}</b></span>
+          <span>
+            有效颗数：<b>{effectiveBeads.toLocaleString()}</b> 颗
+            {savedBeads > 0 && (
+              <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                已省去空豆 {savedBeads.toLocaleString()} 颗
+              </span>
+            )}
+          </span>
         </div>
       </div>
     </div>

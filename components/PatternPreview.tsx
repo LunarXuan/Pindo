@@ -1,38 +1,267 @@
 'use client';
-import { useEffect, useRef, useState, useCallback } from 'react';
+
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import {
+  ChevronDown,
+  Eraser,
+  Grid3X3,
+  Hand,
+  PaintBucket,
+  Paintbrush,
+  Pipette,
+  Redo2,
+  RotateCcw,
+  Search,
+  Type,
+  Undo2,
+} from 'lucide-react';
 import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
+import {
+  eraseCell,
+  floodEraseRegion,
+  floodFillRegion,
+  paintCell,
+  replaceColorGlobally,
+} from '@/lib/engine/pattern-editor';
+
+export type EditorTool = 'pan' | 'brush' | 'fill' | 'eraser' | 'eyedropper';
 
 interface Props {
   pattern: BeadPattern | null;
   palette: CompiledBeadColor[];
   onCellClick?: (row: number, col: number, shiftKey: boolean) => void;
   highlightedColorIds?: Set<string>;
+  editable?: boolean;
+  fullPalette?: CompiledBeadColor[];
+  activeTool?: EditorTool;
+  onActiveToolChange?: (tool: EditorTool) => void;
+  selectedColorId?: string;
+  onSelectedColorIdChange?: (colorId: string) => void;
+  onPatternChange?: (next: BeadPattern, commitHistory?: boolean) => void;
+  onStrokeStart?: () => void;
+  onStrokeEnd?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  canResetEdits?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onResetEdits?: () => void;
 }
 
 const CELL_SIZE = 20;
 
-export default function PatternPreview({ pattern, palette, onCellClick, highlightedColorIds }: Props) {
+function codeSeries(code: string) {
+  return (code.trim().match(/^[^\d]+/)?.[0] || code.trim().charAt(0) || '').toUpperCase();
+}
+
+function rgbToHueKey(rgb: [number, number, number]): number {
+  const r = rgb[0] / 255;
+  const g = rgb[1] / 255;
+  const b = rgb[2] / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  const l = (max + min) / 2;
+  if (d < 0.04) {
+    // Group achromatic grays/whites/blacks together sorted by lightness
+    return 1000 + (1 - l) * 100;
+  }
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+  else if (max === g) h = ((b - r) / d + 2) * 60;
+  else h = ((r - g) / d + 4) * 60;
+  return h + (1 - l) * 0.25;
+}
+
+function contrastText(rgb: [number, number, number]): string {
+  const luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  return luma < 145 ? '#FFFFFF' : '#111827';
+}
+
+function bresenhamCells(r0: number, c0: number, r1: number, c1: number): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  let x0 = c0;
+  let y0 = r0;
+  const x1 = c1;
+  const y1 = r1;
+  const dx = Math.abs(x1 - x0);
+  const dy = Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1;
+  const sy = y0 < y1 ? 1 : -1;
+  let err = dx - dy;
+
+  while (true) {
+    pts.push([y0, x0]);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x0 += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y0 += sy;
+    }
+  }
+  return pts;
+}
+
+export default function PatternPreview({
+  pattern,
+  palette,
+  onCellClick,
+  highlightedColorIds,
+  editable = false,
+  fullPalette,
+  activeTool = 'pan',
+  onActiveToolChange,
+  selectedColorId = '',
+  onSelectedColorIdChange,
+  onPatternChange,
+  onStrokeStart,
+  onStrokeEnd,
+  canUndo = false,
+  canRedo = false,
+  canResetEdits = false,
+  onUndo,
+  onRedo,
+  onResetEdits,
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapElRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [showGrid, setShowGrid] = useState(true);
-  const dragState = useRef<{ dragging: boolean; startX: number; startY: number; scrollX: number; scrollY: number; moved: boolean }>({ dragging: false, startX: 0, startY: 0, scrollX: 0, scrollY: 0, moved: false });
-  const touchState = useRef<{
-    mode: 'none' | 'pan' | 'pinch';
-    startX: number;
-    startY: number;
-    scrollX: number;
-    scrollY: number;
-    distance: number;
-    zoom: number;
-    centerX: number;
-    centerY: number;
-  }>({ mode: 'none', startX: 0, startY: 0, scrollX: 0, scrollY: 0, distance: 0, zoom: 1, centerX: 0, centerY: 0 });
+  const [showCodes, setShowCodes] = useState(true);
+  const [hoverCell, setHoverCell] = useState<[number, number] | null>(null);
+
+  // Editor sub-options & color picker drawer state
+  const [contiguousErase, setContiguousErase] = useState(false);
+  const [globalReplace, setGlobalReplace] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerScope, setPickerScope] = useState<'used' | 'all'>('used');
+  const [pickerSort, setPickerSort] = useState<'code' | 'hue'>('code');
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerSeries, setPickerSeries] = useState<string>('ALL');
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [toastTip, setToastTip] = useState<string>('');
+
+  const availableColors = useMemo(
+    () => (fullPalette && fullPalette.length > 0 ? fullPalette : palette),
+    [fullPalette, palette]
+  );
+
+  const colorMap = useMemo(
+    () => new Map(availableColors.map(c => [c.id, c])),
+    [availableColors]
+  );
+
+  const usedColorItems = useMemo(() => {
+    if (!pattern) return [];
+    const counts = new Map<string, number>();
+    for (const row of pattern.cells) {
+      for (const cell of row) {
+        if (cell.isEmpty || !cell.colorId) continue;
+        counts.set(cell.colorId, (counts.get(cell.colorId) ?? 0) + 1);
+      }
+    }
+    const items: Array<{ color: CompiledBeadColor; count: number }> = [];
+    for (const [id, count] of counts) {
+      const c = colorMap.get(id);
+      if (c) items.push({ color: c, count });
+    }
+    return items.sort((a, b) => b.count - a.count);
+  }, [pattern, colorMap]);
+
+  const activeColor = useMemo(
+    () => colorMap.get(selectedColorId) ?? usedColorItems[0]?.color ?? availableColors[0] ?? null,
+    [colorMap, selectedColorId, usedColorItems, availableColors]
+  );
+
+  // Ensure selectedColorId always points to a valid color when palette loads
+  useEffect(() => {
+    if (!editable || !onSelectedColorIdChange) return;
+    if (selectedColorId && colorMap.has(selectedColorId)) return;
+    const fallback = usedColorItems[0]?.color.id ?? availableColors[0]?.id;
+    if (fallback) onSelectedColorIdChange(fallback);
+  }, [editable, selectedColorId, colorMap, usedColorItems, availableColors, onSelectedColorIdChange]);
+
+  const seriesTabs = useMemo(() => {
+    const s = new Set<string>();
+    for (const c of availableColors) {
+      const ser = codeSeries(c.code);
+      if (ser) s.add(ser);
+    }
+    return ['ALL', ...[...s].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'))];
+  }, [availableColors]);
+
+  const displayedPickerColors = useMemo(() => {
+    const query = pickerSearch.trim().toUpperCase();
+    const base =
+      pickerScope === 'used'
+        ? usedColorItems.map(item => item.color)
+        : availableColors.filter(c => pickerSeries === 'ALL' || codeSeries(c.code) === pickerSeries);
+
+    const filtered = query
+      ? base.filter(c => c.code.toUpperCase().includes(query) || c.name.toUpperCase().includes(query))
+      : base;
+
+    const sorted = [...filtered];
+    if (pickerSort === 'hue') {
+      sorted.sort((a, b) => rgbToHueKey(a.rgb) - rgbToHueKey(b.rgb));
+    } else if (pickerScope === 'all') {
+      sorted.sort((a, b) => a.code.localeCompare(b.code, 'zh-Hans-CN', { numeric: true }));
+    }
+    return sorted;
+  }, [pickerScope, pickerSearch, pickerSeries, pickerSort, usedColorItems, availableColors]);
+
+  const showQuickTip = useCallback((msg: string) => {
+    setToastTip(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastTip) return;
+    const timer = window.setTimeout(() => setToastTip(''), 2000);
+    return () => window.clearTimeout(timer);
+  }, [toastTip]);
+
+  // Keyboard shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Y / Ctrl+Shift+Z, and Spacebar temporary pan
+  useEffect(() => {
+    if (!editable) return;
+    const isTypingTarget = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      if (e.code === 'Space') {
+        setSpaceHeld(true);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) onRedo?.();
+        else onUndo?.();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        onRedo?.();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceHeld(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [editable, onUndo, onRedo]);
 
   const fitToContainer = useCallback(() => {
     const el = wrapElRef.current;
     if (!el || !pattern) return;
-    const availW = Math.max(200, el.clientWidth - 4);
+    const availW = Math.max(160, Math.min(el.clientWidth, window.innerWidth - 36) - 4);
     const canvasW = pattern.metadata.width * CELL_SIZE;
     const fitted = Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2)));
     setZoom(fitted);
@@ -40,7 +269,6 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     el.scrollTop = 0;
   }, [pattern]);
 
-  // Auto-fit initial zoom to container width when a new pattern is loaded (especially helpful on mobile!)
   const lastFitKey = useRef<string>('');
   useEffect(() => {
     if (!pattern) return;
@@ -50,7 +278,7 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     requestAnimationFrame(() => {
       const el = wrapElRef.current;
       if (!el) return;
-      const availW = el.clientWidth - 4;
+      const availW = Math.max(160, Math.min(el.clientWidth, window.innerWidth - 36) - 4);
       const canvasW = pattern.metadata.width * CELL_SIZE;
       if (availW > 0 && canvasW > availW) {
         setZoom(Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2))));
@@ -62,150 +290,442 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     });
   }, [pattern]);
 
-  // Ref callback — wheel zoom, mouse drag pan, touch pan and pinch zoom
-  const wheelCleanup = useRef<(() => void) | null>(null);
-  const wrapRefCb = useCallback((el: HTMLDivElement | null) => {
-    wrapElRef.current = el;
-    if (wheelCleanup.current) { wheelCleanup.current(); wheelCleanup.current = null; }
-    if (!el) return;
+  // Keep fresh state in a ref so native pointer/touch handlers never suffer stale closures or break mid-stroke
+  const latestRef = useRef({
+    pattern,
+    editable,
+    activeTool,
+    activeColorId: activeColor?.id ?? '',
+    contiguousErase,
+    globalReplace,
+    spaceHeld,
+    zoom,
+    colorMap,
+    onPatternChange,
+    onStrokeStart,
+    onStrokeEnd,
+    onSelectedColorIdChange,
+    onActiveToolChange,
+    onCellClick,
+    showQuickTip,
+  });
+  latestRef.current = {
+    pattern,
+    editable,
+    activeTool,
+    activeColorId: activeColor?.id ?? '',
+    contiguousErase,
+    globalReplace,
+    spaceHeld,
+    zoom,
+    colorMap,
+    onPatternChange,
+    onStrokeStart,
+    onStrokeEnd,
+    onSelectedColorIdChange,
+    onActiveToolChange,
+    onCellClick,
+    showQuickTip,
+  };
 
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setZoom(z => {
-        const step = e.deltaY < 0 ? 0.15 : -0.15;
-        return Math.round(Math.max(0.1, Math.min(5, z + step)) * 100) / 100;
-      });
-    };
+  const clientToCell = useCallback((clientX: number, clientY: number): [number, number] | null => {
+    const canvas = canvasRef.current;
+    const pat = latestRef.current.pattern;
+    if (!canvas || !pat) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const col = Math.floor(((clientX - rect.left) / rect.width) * pat.metadata.width);
+    const row = Math.floor(((clientY - rect.top) / rect.height) * pat.metadata.height);
+    if (row < 0 || row >= pat.metadata.height || col < 0 || col >= pat.metadata.width) {
+      return null;
+    }
+    return [row, col];
+  }, []);
 
-    const onMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return;
-      dragState.current = { dragging: true, startX: e.clientX, startY: e.clientY, scrollX: el.scrollLeft, scrollY: el.scrollTop, moved: false };
-      el.style.cursor = 'grabbing';
-    };
+  const applySingleTapTool = useCallback((row: number, col: number) => {
+    const st = latestRef.current;
+    const pat = st.pattern;
+    if (!pat || !st.editable || !st.onPatternChange) return;
 
-    const onMouseMove = (e: MouseEvent) => {
-      const ds = dragState.current;
-      if (!ds.dragging) return;
-      const dx = e.clientX - ds.startX;
-      const dy = e.clientY - ds.startY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ds.moved = true;
-      el.scrollLeft = ds.scrollX - dx;
-      el.scrollTop = ds.scrollY - dy;
-    };
+    if (st.activeTool === 'eyedropper') {
+      const cell = pat.cells[row][col];
+      if (cell.isEmpty || !cell.colorId) {
+        st.onActiveToolChange?.('eraser');
+        st.showQuickTip('当前为空豆格，已切换为橡皮');
+      } else {
+        const picked = st.colorMap.get(cell.colorId);
+        st.onSelectedColorIdChange?.(cell.colorId);
+        st.onActiveToolChange?.('brush');
+        st.showQuickTip(`已拾取色号 ${picked?.code ?? cell.colorId}，可立即涂色`);
+      }
+      return;
+    }
 
-    const onMouseUp = () => {
-      dragState.current.dragging = false;
-      el.style.cursor = '';
-    };
+    if (st.activeTool === 'fill') {
+      if (!st.activeColorId) return;
+      const next = st.globalReplace
+        ? replaceColorGlobally(pat, row, col, st.activeColorId)
+        : floodFillRegion(pat, row, col, { colorId: st.activeColorId });
+      if (next !== pat) st.onPatternChange(next, true);
+      return;
+    }
 
-    const distanceBetween = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-    const midpoint = (a: Touch, b: Touch) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+    if (st.activeTool === 'eraser' && st.contiguousErase) {
+      const next = floodEraseRegion(pat, row, col);
+      if (next !== pat) st.onPatternChange(next, true);
+    }
+  }, []);
 
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 1) {
-        const touch = e.touches[0];
-        touchState.current = {
-          mode: 'pan',
-          startX: touch.clientX,
-          startY: touch.clientY,
-          scrollX: el.scrollLeft,
-          scrollY: el.scrollTop,
-          distance: 0,
-          zoom,
-          centerX: touch.clientX,
-          centerY: touch.clientY,
-        };
-      } else if (e.touches.length >= 2) {
+  const applyStrokeSegment = useCallback((r0: number, c0: number, r1: number, c1: number) => {
+    const st = latestRef.current;
+    let cur = st.pattern;
+    if (!cur || !st.editable || !st.onPatternChange) return;
+    const coords = bresenhamCells(r0, c0, r1, c1);
+    for (const [r, c] of coords) {
+      cur =
+        st.activeTool === 'eraser'
+          ? eraseCell(cur, r, c)
+          : paintCell(cur, r, c, st.activeColorId);
+    }
+    if (cur !== st.pattern) {
+      latestRef.current.pattern = cur;
+      st.onPatternChange(cur, false);
+    }
+  }, []);
+
+  const dragState = useRef<{
+    mode: 'idle' | 'pan' | 'stroke';
+    startX: number;
+    startY: number;
+    scrollX: number;
+    scrollY: number;
+    moved: boolean;
+    lastRow: number;
+    lastCol: number;
+  }>({ mode: 'idle', startX: 0, startY: 0, scrollX: 0, scrollY: 0, moved: false, lastRow: -1, lastCol: -1 });
+
+  const touchState = useRef<{
+    mode: 'none' | 'pan' | 'pinch' | 'stroke' | 'tap-tool';
+    startX: number;
+    startY: number;
+    scrollX: number;
+    scrollY: number;
+    distance: number;
+    zoom: number;
+    centerX: number;
+    centerY: number;
+    lastRow: number;
+    lastCol: number;
+  }>({
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    scrollX: 0,
+    scrollY: 0,
+    distance: 0,
+    zoom: 1,
+    centerX: 0,
+    centerY: 0,
+    lastRow: -1,
+    lastCol: -1,
+  });
+
+  const listenerCleanup = useRef<(() => void) | null>(null);
+  const wrapRefCb = useCallback(
+    (el: HTMLDivElement | null) => {
+      wrapElRef.current = el;
+      if (listenerCleanup.current) {
+        listenerCleanup.current();
+        listenerCleanup.current = null;
+      }
+      if (!el) return;
+
+      const isContinuousStrokeTool = () => {
+        const st = latestRef.current;
+        if (!st.editable || st.spaceHeld) return false;
+        if (st.activeTool === 'brush') return true;
+        if (st.activeTool === 'eraser' && !st.contiguousErase) return true;
+        return false;
+      };
+
+      const isTapEditTool = () => {
+        const st = latestRef.current;
+        if (!st.editable || st.spaceHeld) return false;
+        return (
+          st.activeTool === 'eyedropper' ||
+          st.activeTool === 'fill' ||
+          (st.activeTool === 'eraser' && st.contiguousErase)
+        );
+      };
+
+      const onWheel = (e: WheelEvent) => {
         e.preventDefault();
-        const center = midpoint(e.touches[0], e.touches[1]);
-        touchState.current = {
-          mode: 'pinch',
-          startX: center.x,
-          startY: center.y,
-          scrollX: el.scrollLeft,
-          scrollY: el.scrollTop,
-          distance: distanceBetween(e.touches[0], e.touches[1]),
-          zoom,
-          centerX: center.x,
-          centerY: center.y,
-        };
-      }
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      const ts = touchState.current;
-      if (ts.mode === 'none') return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      if (ts.mode === 'pan' && e.touches.length === 1) {
-        const touch = e.touches[0];
-        const dx = touch.clientX - ts.startX;
-        const dy = touch.clientY - ts.startY;
-        if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragState.current.moved = true;
-        el.scrollLeft = ts.scrollX - dx;
-        el.scrollTop = ts.scrollY - dy;
-        return;
-      }
-
-      if (e.touches.length >= 2 && ts.distance > 0) {
-        const nextDistance = distanceBetween(e.touches[0], e.touches[1]);
-        const nextZoom = Math.round(Math.max(0.1, Math.min(5, ts.zoom * (nextDistance / ts.distance))) * 100) / 100;
-        const rect = el.getBoundingClientRect();
-        const focusX = ts.centerX - rect.left + ts.scrollX;
-        const focusY = ts.centerY - rect.top + ts.scrollY;
-        const ratio = nextZoom / ts.zoom;
-        setZoom(nextZoom);
-        requestAnimationFrame(() => {
-          el.scrollLeft = focusX * ratio - (ts.centerX - rect.left);
-          el.scrollTop = focusY * ratio - (ts.centerY - rect.top);
+        e.stopPropagation();
+        setZoom(z => {
+          const step = e.deltaY < 0 ? 0.15 : -0.15;
+          return Math.round(Math.max(0.1, Math.min(5, z + step)) * 100) / 100;
         });
-      }
-    };
+      };
 
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length === 0) {
-        touchState.current.mode = 'none';
-        return;
-      }
-      if (e.touches.length === 1) {
-        const touch = e.touches[0];
-        touchState.current = {
-          mode: 'pan',
-          startX: touch.clientX,
-          startY: touch.clientY,
-          scrollX: el.scrollLeft,
-          scrollY: el.scrollTop,
-          distance: 0,
-          zoom,
-          centerX: touch.clientX,
-          centerY: touch.clientY,
-        };
-      }
-    };
+      const onMouseDown = (e: MouseEvent) => {
+        // Middle mouse or Spacebar always pans
+        if (e.button === 1 || (e.button === 0 && (!latestRef.current.editable || latestRef.current.activeTool === 'pan' || latestRef.current.spaceHeld))) {
+          dragState.current = {
+            mode: 'pan',
+            startX: e.clientX,
+            startY: e.clientY,
+            scrollX: el.scrollLeft,
+            scrollY: el.scrollTop,
+            moved: false,
+            lastRow: -1,
+            lastCol: -1,
+          };
+          return;
+        }
 
-    el.addEventListener('wheel', onWheel, { passive: false });
-    el.addEventListener('mousedown', onMouseDown);
-    el.addEventListener('touchstart', onTouchStart, { passive: false });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEnd);
-    el.addEventListener('touchcancel', onTouchEnd);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+        if (e.button !== 0) return;
 
-    wheelCleanup.current = () => {
-      el.removeEventListener('wheel', onWheel);
-      el.removeEventListener('mousedown', onMouseDown);
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-  }, [zoom]);
+        if (isContinuousStrokeTool()) {
+          const cell = clientToCell(e.clientX, e.clientY);
+          if (!cell) return;
+          e.preventDefault();
+          latestRef.current.onStrokeStart?.();
+          dragState.current = {
+            mode: 'stroke',
+            startX: e.clientX,
+            startY: e.clientY,
+            scrollX: el.scrollLeft,
+            scrollY: el.scrollTop,
+            moved: true,
+            lastRow: cell[0],
+            lastCol: cell[1],
+          };
+          applyStrokeSegment(cell[0], cell[1], cell[0], cell[1]);
+          return;
+        }
 
+        if (isTapEditTool()) {
+          const cell = clientToCell(e.clientX, e.clientY);
+          if (cell) {
+            e.preventDefault();
+            applySingleTapTool(cell[0], cell[1]);
+          }
+        }
+      };
+
+      const onMouseMove = (e: MouseEvent) => {
+        const cell = clientToCell(e.clientX, e.clientY);
+        setHoverCell(prev => {
+          if (!cell) return prev === null ? null : null;
+          if (prev && prev[0] === cell[0] && prev[1] === cell[1]) return prev;
+          return cell;
+        });
+
+        const ds = dragState.current;
+        if (ds.mode === 'pan') {
+          const dx = e.clientX - ds.startX;
+          const dy = e.clientY - ds.startY;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) ds.moved = true;
+          el.scrollLeft = ds.scrollX - dx;
+          el.scrollTop = ds.scrollY - dy;
+          return;
+        }
+
+        if (ds.mode === 'stroke' && cell) {
+          if (cell[0] !== ds.lastRow || cell[1] !== ds.lastCol) {
+            applyStrokeSegment(ds.lastRow, ds.lastCol, cell[0], cell[1]);
+            ds.lastRow = cell[0];
+            ds.lastCol = cell[1];
+          }
+        }
+      };
+
+      const onMouseUp = () => {
+        if (dragState.current.mode === 'stroke') {
+          latestRef.current.onStrokeEnd?.();
+        }
+        dragState.current.mode = 'idle';
+      };
+
+      const distanceBetween = (a: Touch, b: Touch) =>
+        Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      const midpoint = (a: Touch, b: Touch) => ({
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+      });
+
+      const onTouchStart = (e: TouchEvent) => {
+        if (e.touches.length >= 2) {
+          e.preventDefault();
+          if (touchState.current.mode === 'stroke') {
+            latestRef.current.onStrokeEnd?.();
+          }
+          const center = midpoint(e.touches[0], e.touches[1]);
+          touchState.current = {
+            mode: 'pinch',
+            startX: center.x,
+            startY: center.y,
+            scrollX: el.scrollLeft,
+            scrollY: el.scrollTop,
+            distance: distanceBetween(e.touches[0], e.touches[1]),
+            zoom: latestRef.current.zoom,
+            centerX: center.x,
+            centerY: center.y,
+            lastRow: -1,
+            lastCol: -1,
+          };
+          return;
+        }
+
+        if (e.touches.length === 1) {
+          const touch = e.touches[0];
+          if (isContinuousStrokeTool()) {
+            const cell = clientToCell(touch.clientX, touch.clientY);
+            if (!cell) return;
+            e.preventDefault();
+            latestRef.current.onStrokeStart?.();
+            touchState.current = {
+              mode: 'stroke',
+              startX: touch.clientX,
+              startY: touch.clientY,
+              scrollX: el.scrollLeft,
+              scrollY: el.scrollTop,
+              distance: 0,
+              zoom: latestRef.current.zoom,
+              centerX: touch.clientX,
+              centerY: touch.clientY,
+              lastRow: cell[0],
+              lastCol: cell[1],
+            };
+            applyStrokeSegment(cell[0], cell[1], cell[0], cell[1]);
+            return;
+          }
+
+          if (isTapEditTool()) {
+            const cell = clientToCell(touch.clientX, touch.clientY);
+            touchState.current = {
+              mode: 'tap-tool',
+              startX: touch.clientX,
+              startY: touch.clientY,
+              scrollX: el.scrollLeft,
+              scrollY: el.scrollTop,
+              distance: 0,
+              zoom: latestRef.current.zoom,
+              centerX: touch.clientX,
+              centerY: touch.clientY,
+              lastRow: cell ? cell[0] : -1,
+              lastCol: cell ? cell[1] : -1,
+            };
+            return;
+          }
+
+          touchState.current = {
+            mode: 'pan',
+            startX: touch.clientX,
+            startY: touch.clientY,
+            scrollX: el.scrollLeft,
+            scrollY: el.scrollTop,
+            distance: 0,
+            zoom: latestRef.current.zoom,
+            centerX: touch.clientX,
+            centerY: touch.clientY,
+            lastRow: -1,
+            lastCol: -1,
+          };
+        }
+      };
+
+      const onTouchMove = (e: TouchEvent) => {
+        const ts = touchState.current;
+        if (ts.mode === 'none') return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (ts.mode === 'stroke' && e.touches.length === 1) {
+          const touch = e.touches[0];
+          const cell = clientToCell(touch.clientX, touch.clientY);
+          if (cell && (cell[0] !== ts.lastRow || cell[1] !== ts.lastCol)) {
+            applyStrokeSegment(ts.lastRow, ts.lastCol, cell[0], cell[1]);
+            ts.lastRow = cell[0];
+            ts.lastCol = cell[1];
+          }
+          return;
+        }
+
+        if (ts.mode === 'pan' && e.touches.length === 1) {
+          const touch = e.touches[0];
+          const dx = touch.clientX - ts.startX;
+          const dy = touch.clientY - ts.startY;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragState.current.moved = true;
+          el.scrollLeft = ts.scrollX - dx;
+          el.scrollTop = ts.scrollY - dy;
+          return;
+        }
+
+        if (e.touches.length >= 2 && ts.distance > 0) {
+          const nextDistance = distanceBetween(e.touches[0], e.touches[1]);
+          const nextZoom = Math.round(
+            Math.max(0.1, Math.min(5, ts.zoom * (nextDistance / ts.distance))) * 100
+          ) / 100;
+          const rect = el.getBoundingClientRect();
+          const focusX = ts.centerX - rect.left + ts.scrollX;
+          const focusY = ts.centerY - rect.top + ts.scrollY;
+          const ratio = nextZoom / ts.zoom;
+          setZoom(nextZoom);
+          requestAnimationFrame(() => {
+            el.scrollLeft = focusX * ratio - (ts.centerX - rect.left);
+            el.scrollTop = focusY * ratio - (ts.centerY - rect.top);
+          });
+        }
+      };
+
+      const onTouchEnd = (e: TouchEvent) => {
+        const ts = touchState.current;
+        if (ts.mode === 'stroke' && e.touches.length === 0) {
+          latestRef.current.onStrokeEnd?.();
+          touchState.current.mode = 'none';
+          return;
+        }
+        if (ts.mode === 'tap-tool' && e.touches.length === 0) {
+          if (ts.lastRow >= 0 && ts.lastCol >= 0) {
+            applySingleTapTool(ts.lastRow, ts.lastCol);
+          }
+          touchState.current.mode = 'none';
+          return;
+        }
+        if (e.touches.length === 0) {
+          touchState.current.mode = 'none';
+        }
+      };
+
+      const onMouseLeave = () => setHoverCell(null);
+
+      el.addEventListener('wheel', onWheel, { passive: false });
+      el.addEventListener('mousedown', onMouseDown);
+      el.addEventListener('mouseleave', onMouseLeave);
+      el.addEventListener('touchstart', onTouchStart, { passive: false });
+      el.addEventListener('touchmove', onTouchMove, { passive: false });
+      el.addEventListener('touchend', onTouchEnd);
+      el.addEventListener('touchcancel', onTouchEnd);
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+
+      listenerCleanup.current = () => {
+        el.removeEventListener('wheel', onWheel);
+        el.removeEventListener('mousedown', onMouseDown);
+        el.removeEventListener('mouseleave', onMouseLeave);
+        el.removeEventListener('touchstart', onTouchStart);
+        el.removeEventListener('touchmove', onTouchMove);
+        el.removeEventListener('touchend', onTouchEnd);
+        el.removeEventListener('touchcancel', onTouchEnd);
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mouseup', onMouseUp);
+      };
+    },
+    [clientToCell, applySingleTapTool, applyStrokeSegment]
+  );
+
+  // Render bead pattern + checkerboard empty cells + optional hover target outline
   useEffect(() => {
     if (!pattern || !canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -213,113 +733,436 @@ export default function PatternPreview({ pattern, palette, onCellClick, highligh
     canvas.width = width * CELL_SIZE;
     canvas.height = height * CELL_SIZE;
     const ctx = canvas.getContext('2d')!;
-    const colorMap = new Map(palette.map(c => [c.id, c]));
+    const hasHighlightFilter = Boolean(highlightedColorIds && highlightedColorIds.size > 0);
+    const half = CELL_SIZE / 2;
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const cell = pattern.cells[y][x];
+        const px = x * CELL_SIZE;
+        const py = y * CELL_SIZE;
+
+        if (cell.isEmpty) {
+          // Crisp 2x2 light checkerboard for empty bead slots
+          ctx.fillStyle = '#F3F4F6';
+          ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
+          ctx.fillStyle = '#E5E7EB';
+          ctx.fillRect(px + half, py, half, half);
+          ctx.fillRect(px, py + half, half, half);
+          if (hasHighlightFilter) {
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.35)';
+            ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
+          }
+          if (showGrid) {
+            ctx.strokeStyle = 'rgba(0,0,0,0.09)';
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
+          }
+          continue;
+        }
+
         const color = colorMap.get(cell.colorId);
-        const isHighlighted = !highlightedColorIds || highlightedColorIds.size === 0 || highlightedColorIds.has(cell.colorId);
-        ctx.fillStyle = color?.hex ?? '#FF00FF';
-        ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+        const isHighlighted = !hasHighlightFilter || highlightedColorIds!.has(cell.colorId);
+        ctx.fillStyle = color?.hex ?? '#E5E7EB';
+        ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
         if (!isHighlighted) {
           ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
-          ctx.fillRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+          ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
         }
         if (showGrid) {
           ctx.strokeStyle = 'rgba(0,0,0,0.18)';
           ctx.lineWidth = 0.75;
-          ctx.strokeRect(x * CELL_SIZE, y * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+          ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
         }
-        if (color) {
+        if (showCodes && color) {
           const luma = 0.2126 * color.rgb[0] + 0.7152 * color.rgb[1] + 0.0722 * color.rgb[2];
           ctx.fillStyle = isHighlighted
-            ? (luma < 145 ? '#fff' : '#111827')
-            : (luma < 145 ? 'rgba(255,255,255,0.5)' : 'rgba(10,15,24,0.62)');
+            ? luma < 145
+              ? '#fff'
+              : '#111827'
+            : luma < 145
+              ? 'rgba(255,255,255,0.5)'
+              : 'rgba(10,15,24,0.62)';
           ctx.font = '10px Arial, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(color.code, x * CELL_SIZE + CELL_SIZE / 2, y * CELL_SIZE + CELL_SIZE / 2);
+          ctx.fillText(color.code, px + half, py + half);
         }
       }
     }
-  }, [pattern, palette, showGrid, highlightedColorIds]);
 
-  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (dragState.current.moved) { dragState.current.moved = false; return; }
-    if (!pattern || !onCellClick || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const cellSize = CELL_SIZE * zoom;
-    const col = Math.floor((e.clientX - rect.left) / cellSize);
-    const row = Math.floor((e.clientY - rect.top) / cellSize);
-    if (row >= 0 && row < pattern.metadata.height && col >= 0 && col < pattern.metadata.width) {
-      onCellClick(row, col, e.shiftKey);
+    // Draw crisp hover crosshair reticle when an edit tool is active on desktop
+    if (editable && activeTool !== 'pan' && !spaceHeld && hoverCell) {
+      const [hr, hc] = hoverCell;
+      if (hr >= 0 && hr < height && hc >= 0 && hc < width) {
+        const px = hc * CELL_SIZE;
+        const py = hr * CELL_SIZE;
+        ctx.strokeStyle = '#EC4899';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(px + 1, py + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+      }
+    }
+  }, [pattern, colorMap, showGrid, showCodes, highlightedColorIds, editable, activeTool, spaceHeld, hoverCell]);
+
+  const handleLegacyClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (dragState.current.moved) {
+      dragState.current.moved = false;
+      return;
+    }
+    if (!pattern || !onCellClick || (editable && activeTool !== 'pan')) return;
+    const cell = clientToCell(e.clientX, e.clientY);
+    if (cell) onCellClick(cell[0], cell[1], e.shiftKey);
+  };
+
+  const selectTool = (tool: EditorTool) => {
+    onActiveToolChange?.(tool);
+    if (tool === 'brush' || tool === 'fill') {
+      setPickerOpen(true);
     }
   };
 
-  if (!pattern) return (
-    <div className="flex min-h-[260px] sm:min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 text-center">
-      <div className="text-4xl sm:text-5xl">🧩</div>
-      <p className="mt-3 text-sm text-gray-500">图纸预览区域</p>
-      <p className="mt-1 text-xs text-gray-400">请先上传图片并设置参数</p>
-    </div>
-  );
+  if (!pattern) {
+    return (
+      <div className="flex min-h-[260px] sm:min-h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 text-center">
+        <div className="text-4xl sm:text-5xl">🧩</div>
+        <p className="mt-3 text-sm text-gray-500">图纸预览区域</p>
+        <p className="mt-1 text-xs text-gray-400">请先上传图片并设置参数</p>
+      </div>
+    );
+  }
 
-  const btn = 'inline-flex items-center justify-center min-h-9 min-w-9 px-2.5 rounded-lg text-sm font-medium transition-colors';
+  const btn =
+    'inline-flex items-center justify-center gap-1 min-h-9 min-w-9 px-2.5 rounded-lg text-xs sm:text-sm font-medium transition-colors';
+
+  const canvasCursor =
+    !editable || activeTool === 'pan' || spaceHeld
+      ? 'cursor-grab active:cursor-grabbing'
+      : 'cursor-crosshair';
+
+  const toolHint =
+    activeTool === 'brush'
+      ? `画笔（${activeColor?.code ?? '未选色'}）：点击或按住拖动涂改格子颜色 · 按住空格可临时平移`
+      : activeTool === 'fill'
+        ? globalReplace
+          ? `整图替色：点击画布上任意颜色，将全图该色号一键替换为 ${activeColor?.code ?? ''}`
+          : `区域填充：点击画布将相连同色区域（或相连空白区）填充为 ${activeColor?.code ?? ''}`
+        : activeTool === 'eraser'
+          ? contiguousErase
+            ? '橡皮（区域连擦）：点击画布一键擦除整块相连的同色豆（适合清除轮廓内封闭纯色底）'
+            : '橡皮（单格）：点击或按住拖动将多余豆子擦为空豆'
+          : activeTool === 'eyedropper'
+            ? '取色吸管：点击画布上任意格子拾取它的色号，拾取后自动切回画笔'
+            : '';
 
   return (
-    <div className="space-y-2.5 sm:space-y-3 p-0.5 sm:p-3">
-      <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-        <button
-          type="button"
-          onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
-          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}
-          aria-label="缩小"
-        >
-          −
-        </button>
-        <span className="text-xs sm:text-sm text-gray-600 dark:text-gray-400 font-mono min-w-[2.75rem] text-center">{Math.round(zoom * 100)}%</span>
-        <button
-          type="button"
-          onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
-          className={`${btn} bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700`}
-          aria-label="放大"
-        >
-          +
-        </button>
-        <button
-          type="button"
-          onClick={fitToContainer}
-          className={`${btn} bg-gray-100 text-xs sm:text-sm text-gray-700 hover:bg-gray-200`}
-        >
-          适应
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowGrid(g => !g)}
-          className={`${btn} text-xs sm:text-sm ${showGrid ? 'bg-pink-100 dark:bg-pink-900/50 text-pink-600 dark:text-pink-300' : 'bg-gray-100 dark:bg-gray-800'}`}
-        >
-          {showGrid ? '▦' : '▢'} 网格
-        </button>
-        <span className="hidden sm:inline text-xs text-gray-400 dark:text-gray-500 ml-auto">
-          {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指缩放 · 拖拽移动
-        </span>
+    <div className="space-y-2.5 sm:space-y-3 p-0.5 sm:p-2">
+      {/* Row 1: Primary Toolbar (Editing tools + Active swatch + Undo/Redo + Zoom/View) */}
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        {editable && (
+          <>
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-gray-200 bg-gray-100/90 p-1">
+              {(
+                [
+                  { id: 'pan', label: '拖拽', icon: Hand, title: '拖拽移动画布 / 双指缩放' },
+                  { id: 'brush', label: '画笔', icon: Paintbrush, title: '点击或按住连续涂抹改色' },
+                  { id: 'fill', label: '填充', icon: PaintBucket, title: '同色连通填充或整图批量替色' },
+                  { id: 'eraser', label: '橡皮', icon: Eraser, title: '擦除为空豆（支持区域连擦）' },
+                  { id: 'eyedropper', label: '取色', icon: Pipette, title: '吸取画布上格子的颜色' },
+                ] as const
+              ).map(item => {
+                const Icon = item.icon;
+                const active = activeTool === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.title}
+                    onClick={() => selectTool(item.id)}
+                    className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition ${
+                      active
+                        ? 'bg-pink-500 text-white shadow-sm'
+                        : 'text-gray-700 hover:bg-white/80'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active color swatch pill -> toggles dual-scope palette drawer */}
+            {activeColor && (
+              <button
+                type="button"
+                onClick={() => setPickerOpen(o => !o)}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs sm:text-sm font-medium shadow-sm transition ${
+                  pickerOpen
+                    ? 'border-pink-400 bg-pink-50 text-pink-800'
+                    : 'border-gray-200 bg-white text-gray-800 hover:border-pink-300'
+                }`}
+                title="点击展开或收起选色板"
+              >
+                <span
+                  className="h-5 w-5 shrink-0 rounded-md border border-black/15 shadow-inner"
+                  style={{ backgroundColor: activeColor.hex }}
+                />
+                <span className="font-semibold">{activeColor.code}</span>
+                <ChevronDown className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+              </button>
+            )}
+
+            {/* Tool-specific contextual toggle */}
+            {activeTool === 'eraser' && (
+              <button
+                type="button"
+                onClick={() => setContiguousErase(v => !v)}
+                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                  contiguousErase
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
+                }`}
+                title="开启后点击一下即可把相连的整片同色区域擦为空豆"
+              >
+                <span>区域连擦：{contiguousErase ? '开' : '关'}</span>
+              </button>
+            )}
+
+            {activeTool === 'fill' && (
+              <button
+                type="button"
+                onClick={() => setGlobalReplace(v => !v)}
+                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                  globalReplace
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
+                }`}
+                title="开启后点击某格会将整张图里相同的颜色全部替换掉"
+              >
+                <span>整图替色：{globalReplace ? '开' : '关'}</span>
+              </button>
+            )}
+
+            {/* Undo / Redo / Reset */}
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                title="撤销上一步 (Ctrl+Z)"
+                aria-label="撤销"
+                className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">撤销</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                title="重做 (Ctrl+Y)"
+                aria-label="重做"
+                className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">重做</span>
+              </button>
+              {canResetEdits && (
+                <button
+                  type="button"
+                  onClick={onResetEdits}
+                  title="还原为刚生成的初始图纸"
+                  className={`${btn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>还原</span>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* View & Zoom controls */}
+        <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
+          <button
+            type="button"
+            onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
+            className={`${btn} bg-gray-100 hover:bg-gray-200`}
+            aria-label="缩小"
+          >
+            −
+          </button>
+          <span className="min-w-[2.75rem] text-center font-mono text-xs sm:text-sm text-gray-600">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
+            className={`${btn} bg-gray-100 hover:bg-gray-200`}
+            aria-label="放大"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={fitToContainer}
+            className={`${btn} bg-gray-100 text-gray-700 hover:bg-gray-200`}
+          >
+            适应
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowGrid(g => !g)}
+            className={`${btn} ${showGrid ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
+            title="显示/隐藏网格线"
+          >
+            <Grid3X3 className="h-3.5 w-3.5" />
+            <span>网格</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCodes(c => !c)}
+            className={`${btn} ${showCodes ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
+            title="显示/隐藏格子内的色号文字"
+          >
+            <Type className="h-3.5 w-3.5" />
+            <span>色号</span>
+          </button>
+        </div>
       </div>
+
+      {/* Contextual guidance / quick toast banner */}
+      {editable && (toastTip || toolHint) && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-pink-100 bg-pink-50/70 px-3 py-1.5 text-xs text-pink-800">
+          <span>{toastTip || toolHint}</span>
+        </div>
+      )}
+
+      {/* Collapsible Dual-Scope Color Picker Drawer */}
+      {editable && pickerOpen && (
+        <div className="rounded-xl border border-gray-200 bg-gray-50/90 p-2.5 sm:p-3 shadow-inner space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg bg-gray-200/80 p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setPickerScope('used')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  pickerScope === 'used' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                }`}
+              >
+                当前用色 ({usedColorItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerScope('all')}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  pickerScope === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                }`}
+              >
+                全部色板 ({availableColors.length})
+              </button>
+            </div>
+
+            <div className="flex flex-1 sm:flex-initial items-center gap-2 min-w-[180px]">
+              <button
+                type="button"
+                onClick={() => setPickerSort(s => (s === 'code' ? 'hue' : 'code'))}
+                className="shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-pink-300"
+              >
+                {pickerSort === 'code' ? '色号排序' : '色相排序'}
+              </button>
+              <div className="relative flex-1 sm:w-44">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                <input
+                  value={pickerSearch}
+                  onChange={e => setPickerSearch(e.target.value)}
+                  placeholder="搜色号 (如 H02)..."
+                  className="h-8 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-2 text-xs outline-none focus:border-pink-400"
+                />
+              </div>
+            </div>
+          </div>
+
+          {pickerScope === 'all' && seriesTabs.length > 2 && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs">
+              {seriesTabs.map(ser => (
+                <button
+                  key={ser}
+                  type="button"
+                  onClick={() => setPickerSeries(ser)}
+                  className={`shrink-0 rounded-md border px-2 py-0.5 transition ${
+                    pickerSeries === ser
+                      ? 'border-pink-500 bg-pink-500 text-white'
+                      : 'border-gray-200 bg-white text-gray-600 hover:border-pink-300'
+                  }`}
+                >
+                  {ser === 'ALL' ? '全部' : ser}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="max-h-40 overflow-y-auto pr-0.5">
+            {displayedPickerColors.length === 0 ? (
+              <p className="py-4 text-center text-xs text-gray-400">未找到匹配的色号</p>
+            ) : (
+              <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-12">
+                {displayedPickerColors.map(color => {
+                  const isSelected = activeColor?.id === color.id;
+                  return (
+                    <button
+                      key={color.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectedColorIdChange?.(color.id);
+                        if (activeTool === 'pan' || activeTool === 'eraser' || activeTool === 'eyedropper') {
+                          onActiveToolChange?.('brush');
+                        }
+                      }}
+                      title={`${color.code} ${color.name}`}
+                      style={{
+                        backgroundColor: color.hex,
+                        color: contrastText(color.rgb),
+                      }}
+                      className={`flex h-9 items-center justify-center rounded-lg border text-xs font-bold tracking-tight transition ${
+                        isSelected
+                          ? 'scale-[1.03] border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                          : 'border-black/15 hover:scale-[1.02]'
+                      }`}
+                    >
+                      {color.code}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Scrollable & Zoomable Bead Canvas */}
       <div
         ref={wrapRefCb}
-        className="overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 dark:border-pink-900/30 bg-white dark:bg-gray-950 cursor-grab select-none shadow-inner"
+        className={`overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 bg-white select-none shadow-inner ${canvasCursor}`}
         style={{ maxHeight: '65vh', touchAction: 'none' }}
       >
-        <div style={{ width: pattern.metadata.width * CELL_SIZE * zoom, height: pattern.metadata.height * CELL_SIZE * zoom }}>
+        <div
+          style={{
+            width: pattern.metadata.width * CELL_SIZE * zoom,
+            height: pattern.metadata.height * CELL_SIZE * zoom,
+          }}
+        >
           <canvas
             ref={canvasRef}
-            onClick={handleClick}
+            onClick={handleLegacyClick}
             style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
           />
         </div>
       </div>
-      <p className="sm:hidden text-center text-[11px] text-gray-400">
-        {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指缩放 · 拖拽移动
+
+      <p className="text-center sm:text-right text-[11px] sm:text-xs text-gray-400">
+        {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指/滚轮缩放 ·{' '}
+        {editable && activeTool !== 'pan' ? '当前为编辑模式（切回「拖拽」可单指滑动平移）' : '拖拽移动画布'}
       </p>
     </div>
   );

@@ -13,7 +13,11 @@ export function linearToSrgb(value: number): number {
 
 export interface DownscaledPixel {
   r: number; g: number; b: number; // sRGB 0-255
+  empty?: boolean;
 }
+
+const MIN_OPAQUE_ALPHA = 128;
+const MIN_OPAQUE_CELL_RATIO = 0.35;
 
 export type PixelationMode = 'average' | 'dominant' | 'edge-aware';
 
@@ -54,15 +58,22 @@ function downscaleAverage(
       const sx1 = Math.min(Math.ceil((dx + 1) * scaleX), srcW);
       const sy1 = Math.min(Math.ceil((dy + 1) * scaleY), srcH);
 
-      let linR = 0, linG = 0, linB = 0, count = 0;
+      let linR = 0, linG = 0, linB = 0, count = 0, total = 0;
       for (let sy = sy0; sy < sy1; sy++) {
         for (let sx = sx0; sx < sx1; sx++) {
+          total++;
           const i = (sy * srcW + sx) * 4;
+          if (data[i + 3] < MIN_OPAQUE_ALPHA) continue;
           linR += srgbToLinear(data[i]);
           linG += srgbToLinear(data[i + 1]);
           linB += srgbToLinear(data[i + 2]);
           count++;
         }
+      }
+
+      if (count === 0 || count < total * MIN_OPAQUE_CELL_RATIO) {
+        result[dy * dstW + dx] = { r: 0, g: 0, b: 0, empty: true };
+        continue;
       }
 
       result[dy * dstW + dx] = {
@@ -95,10 +106,13 @@ function downscaleDominant(
 
       // Quantize to 6-bit per channel for frequency counting (64 levels, 4x precision vs 5-bit)
       const freq = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>();
-      let bestKey = 0, bestCount = 0;
+      let bestKey = 0, bestCount = 0, opaqueCount = 0, total = 0;
       for (let sy = sy0; sy < sy1; sy++) {
         for (let sx = sx0; sx < sx1; sx++) {
+          total++;
           const i = (sy * srcW + sx) * 4;
+          if (data[i + 3] < MIN_OPAQUE_ALPHA) continue;
+          opaqueCount++;
           const r = data[i], g = data[i + 1], b = data[i + 2];
           const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
           const entry = freq.get(key);
@@ -110,6 +124,10 @@ function downscaleDominant(
             if (1 > bestCount) { bestCount = 1; bestKey = key; }
           }
         }
+      }
+      if (opaqueCount === 0 || opaqueCount < total * MIN_OPAQUE_CELL_RATIO) {
+        result[dy * dstW + dx] = { r: 0, g: 0, b: 0, empty: true };
+        continue;
       }
       const best = freq.get(bestKey)!;
       result[dy * dstW + dx] = {
@@ -174,15 +192,20 @@ function downscaleEdgeAware(
       let edgeWeightTotal = 0;
       let edgePixels = 0;
       let sampleCount = 0;
+      let totalSamples = 0;
 
       for (let sy = sy0; sy < sy1; sy++) {
         for (let sx = sx0; sx < sx1; sx++) {
+          totalSamples += 1;
           const i = (sy * srcW + sx) * 4;
+          if (data[i + 3] < MIN_OPAQUE_ALPHA) continue;
           const r = data[i], g = data[i + 1], b = data[i + 2];
 
           const lum = luminanceAt(sx, sy);
-          const rightLum = luminanceAt(Math.min(sx + 1, srcW - 1), sy);
-          const bottomLum = luminanceAt(sx, Math.min(sy + 1, srcH - 1));
+          const rightIdx = (sy * srcW + Math.min(sx + 1, srcW - 1)) * 4;
+          const bottomIdx = (Math.min(sy + 1, srcH - 1) * srcW + sx) * 4;
+          const rightLum = data[rightIdx + 3] >= MIN_OPAQUE_ALPHA ? luminanceAt(Math.min(sx + 1, srcW - 1), sy) : lum;
+          const bottomLum = data[bottomIdx + 3] >= MIN_OPAQUE_ALPHA ? luminanceAt(sx, Math.min(sy + 1, srcH - 1)) : lum;
           const edgeStrength = (Math.abs(lum - rightLum) + Math.abs(lum - bottomLum)) / 255;
 
           const nx = (sx - cx) / rx;
@@ -232,8 +255,8 @@ function downscaleEdgeAware(
         }
       }
 
-      if (fillWeightTotal <= 0 || sampleCount <= 0) {
-        result[dy * dstW + dx] = { r: 0, g: 0, b: 0 };
+      if (fillWeightTotal <= 0 || sampleCount <= 0 || sampleCount < totalSamples * MIN_OPAQUE_CELL_RATIO) {
+        result[dy * dstW + dx] = { r: 0, g: 0, b: 0, empty: true };
         continue;
       }
 
