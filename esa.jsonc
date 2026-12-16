@@ -1,9 +1,10 @@
 {
   "name": "pindo",
+  "entry": "./esa-worker.js",
   "installCommand": "npm install",
   "buildCommand": "npm run build",
   "assets": {
     "directory": "./out",
-    "notFoundStrategy": "singlePageApplication"
+    "notFoundStrategy": "404Page"
   }
 }

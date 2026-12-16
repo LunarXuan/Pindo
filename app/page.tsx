@@ -31,6 +31,7 @@ import BeadUsageList from '@/components/BeadUsageList';
 import ExportPanel from '@/components/ExportPanel';
 import StartupNotice from '@/components/StartupNotice';
 import AndroidUpdateChecker from '@/components/AndroidUpdateChecker';
+import UsageStatsBadge from '@/components/UsageStatsBadge';
 import ColorCodeHighlight from '@/components/ColorCodeHighlight';
 import { CREATIVE_MODE_SETTINGS, type CreativeMode } from '@/lib/engine/creative-mode';
 
@@ -658,7 +659,10 @@ export default function Home() {
             </div>
           </div>
           <div className="flex flex-col items-start sm:items-end gap-1.5">
-            <AndroidUpdateChecker />
+            <div className="flex flex-wrap items-center gap-2">
+              <UsageStatsBadge />
+              <AndroidUpdateChecker />
+            </div>
             {pattern && (
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs sm:text-sm text-gray-600">
                 <span>颜色：<b>{colorCount}</b> 种</span>

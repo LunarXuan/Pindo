@@ -6,6 +6,7 @@ import { sanitizeFilenameSegment } from '@/lib/export/grid-guide';
 import { Button } from '@/components/ui/button';
 import { Capacitor } from '@capacitor/core';
 import { GallerySaver } from '@/lib/native/gallery-saver';
+import { reportPatternExport } from '@/lib/native/usage-stats';
 
 interface Props {
   pattern: BeadPattern | null;
@@ -48,10 +49,12 @@ export default function ExportPanel({ pattern, palette }: Props) {
           data: base64,
         });
         setMessage('已保存到手机相册');
+        void reportPatternExport();
       } else {
         const blob = await canvasToBlob(canvas);
         downloadBlob(blob, fname);
         setMessage('图纸已导出');
+        void reportPatternExport();
       }
     } catch {
       setMessage('保存失败，请重试');

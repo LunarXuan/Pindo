@@ -14,6 +14,7 @@ import {
   Minimize2,
   PaintBucket,
   Paintbrush,
+  PictureInPicture2,
   Pipette,
   Redo2,
   RotateCcw,
@@ -40,6 +41,7 @@ import {
   drawMajorSubGridLines,
   getGridLineMetrics,
 } from '@/lib/export/grid-guide';
+import FloatingMiniPreview from '@/components/FloatingMiniPreview';
 
 export type EditorTool = 'pan' | 'brush' | 'fill' | 'eraser' | 'eyedropper';
 
@@ -152,6 +154,7 @@ export default function PatternPreview({
   const [showCodes, setShowCodes] = useState(true);
   const [hoverCell, setHoverCell] = useState<[number, number] | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showMiniPreview, setShowMiniPreview] = useState(false);
   const [canvasInView, setCanvasInView] = useState(false);
 
   // Editor sub-options & color picker drawer state
@@ -1758,6 +1761,15 @@ export default function PatternPreview({
               <Type className="h-3.5 w-3.5" />
               <span>色号</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowMiniPreview(v => !v)}
+              className={`${btn} ${showMiniPreview ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+              title="打开/关闭实时整体预览小窗（放大精修时随时看整体效果）"
+            >
+              <PictureInPicture2 className="h-3.5 w-3.5" />
+              <span>小窗</span>
+            </button>
             {!isFullscreen && (
               <button
                 type="button"
@@ -1800,13 +1812,26 @@ export default function PatternPreview({
       {/* Scrollable & Zoomable Bead Canvas */}
       <div
         ref={canvasBoxRef}
-        className={isFullscreen ? 'flex-1 min-h-0 p-2 flex flex-col' : ''}
-        onPointerDownCapture={() => {
-          if (pickerOpen && typeof window !== 'undefined' && window.innerWidth < 1024) {
+        className={isFullscreen ? 'relative flex-1 min-h-0 p-2 flex flex-col' : 'relative'}
+        onPointerDownCapture={e => {
+          if (
+            pickerOpen &&
+            typeof window !== 'undefined' &&
+            window.innerWidth < 1024 &&
+            !(e.target as HTMLElement).closest('[data-testid="floating-mini-preview"]')
+          ) {
             setPickerOpen(false);
           }
         }}
       >
+        {showMiniPreview && (
+          <FloatingMiniPreview
+            pattern={pattern}
+            colorMap={colorMap}
+            containerRef={canvasBoxRef}
+            onClose={() => setShowMiniPreview(false)}
+          />
+        )}
         <div
           ref={wrapRefCb}
           className={`overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 bg-white select-none shadow-inner ${canvasCursor} ${

@@ -1,12 +1,12 @@
 {
-  "versionCode": 9,
-  "versionName": "1.2.5",
-  "releasedAt": "2026-12-16",
-  "downloadUrl": "https://github.com/LunarXuan/Pindo/releases/latest",
-  "fallbackUrl": "https://pindo.wiki",
+  "versionCode": 10,
+  "versionName": "1.2.6",
+  "releasedAt": "2026-12-17",
+  "downloadUrl": "https://pindo.wiki/downloads/Pindo-latest.apk",
+  "fallbackUrl": "https://github.com/LunarXuan/Pindo/releases/latest",
   "notes": [
-    "图片编辑新增「批量替换」面板，支持直接按色号把一种颜色一键替换为另一种颜色（含相近色智能推荐、原色画布定位及替换为空豆）",
-    "画笔新增「像素完美」模式，滑动斜线自动消除多余 L 形拐角豆",
-    "小屏编辑支持底部悬浮工具 Dock 与一键全屏精修，安卓端支持自动检测更新"
+    "新增实时悬浮「预览小窗」（支持自由拖动位置、右下角拉大拉小、切换白底/透底与方格/圆豆质感，放大精修时同步看整体成品效果）",
+    "新增匿名用户数与导出图纸数统计（网页端与安卓端自动汇总，零个人隐私采集）",
+    "安卓端更新下载切换至国内免翻墙高速直链（pindo.wiki），点开即可直接下载安装"
   ]
 }
