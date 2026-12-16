@@ -22,9 +22,11 @@ import {
 import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
 import {
   eraseCell,
+  filterPixelPerfectPath,
   floodEraseRegion,
   floodFillRegion,
   paintCell,
+  paintCellsBatch,
   replaceColorGlobally,
 } from '@/lib/engine/pattern-editor';
 import {
@@ -148,6 +150,7 @@ export default function PatternPreview({
   const [canvasInView, setCanvasInView] = useState(false);
 
   // Editor sub-options & color picker drawer state
+  const [pixelPerfect, setPixelPerfect] = useState(true);
   const [contiguousErase, setContiguousErase] = useState(false);
   const [globalReplace, setGlobalReplace] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -358,6 +361,7 @@ export default function PatternPreview({
     editable,
     activeTool,
     activeColorId: activeColor?.id ?? '',
+    pixelPerfect,
     contiguousErase,
     globalReplace,
     spaceHeld,
@@ -378,6 +382,7 @@ export default function PatternPreview({
       editable,
       activeTool,
       activeColorId: activeColor?.id ?? '',
+      pixelPerfect,
       contiguousErase,
       globalReplace,
       spaceHeld,
@@ -444,11 +449,61 @@ export default function PatternPreview({
     }
   }, []);
 
+  // Tracks pre-stroke snapshot and raw cell path for Pixel-Perfect brush strokes
+  const strokeSessionRef = useRef<{
+    base: BeadPattern;
+    path: Array<[number, number]>;
+  } | null>(null);
+
+  const beginStrokeAt = useCallback((row: number, col: number) => {
+    const st = latestRef.current;
+    const cur = st.pattern;
+    if (!cur || !st.editable || !st.onPatternChange) return;
+
+    if (st.activeTool === 'brush' && st.pixelPerfect) {
+      strokeSessionRef.current = { base: cur, path: [[row, col]] };
+      const next = paintCellsBatch(cur, [[row, col]], st.activeColorId);
+      if (next !== cur) {
+        latestRef.current.pattern = next;
+        st.onPatternChange(next, false);
+      }
+      return;
+    }
+
+    strokeSessionRef.current = null;
+    const next =
+      st.activeTool === 'eraser'
+        ? eraseCell(cur, row, col)
+        : paintCell(cur, row, col, st.activeColorId);
+    if (next !== cur) {
+      latestRef.current.pattern = next;
+      st.onPatternChange(next, false);
+    }
+  }, []);
+
   const applyStrokeSegment = useCallback((r0: number, c0: number, r1: number, c1: number) => {
     const st = latestRef.current;
     let cur = st.pattern;
     if (!cur || !st.editable || !st.onPatternChange) return;
     const coords = bresenhamCells(r0, c0, r1, c1);
+
+    if (st.activeTool === 'brush' && st.pixelPerfect && strokeSessionRef.current) {
+      const session = strokeSessionRef.current;
+      for (const [r, c] of coords) {
+        const last = session.path[session.path.length - 1];
+        if (!last || last[0] !== r || last[1] !== c) {
+          session.path.push([r, c]);
+        }
+      }
+      const cleanPath = filterPixelPerfectPath(session.path);
+      const next = paintCellsBatch(session.base, cleanPath, st.activeColorId);
+      if (next !== cur) {
+        latestRef.current.pattern = next;
+        st.onPatternChange(next, false);
+      }
+      return;
+    }
+
     for (const [r, c] of coords) {
       cur =
         st.activeTool === 'eraser'
@@ -568,7 +623,7 @@ export default function PatternPreview({
             lastRow: cell[0],
             lastCol: cell[1],
           };
-          applyStrokeSegment(cell[0], cell[1], cell[0], cell[1]);
+          beginStrokeAt(cell[0], cell[1]);
           return;
         }
 
@@ -610,6 +665,7 @@ export default function PatternPreview({
 
       const onMouseUp = () => {
         if (dragState.current.mode === 'stroke') {
+          strokeSessionRef.current = null;
           latestRef.current.onStrokeEnd?.();
         }
         dragState.current.mode = 'idle';
@@ -626,6 +682,7 @@ export default function PatternPreview({
         if (e.touches.length >= 2) {
           e.preventDefault();
           if (touchState.current.mode === 'stroke') {
+            strokeSessionRef.current = null;
             latestRef.current.onStrokeEnd?.();
           }
           const center = midpoint(e.touches[0], e.touches[1]);
@@ -665,7 +722,7 @@ export default function PatternPreview({
               lastRow: cell[0],
               lastCol: cell[1],
             };
-            applyStrokeSegment(cell[0], cell[1], cell[0], cell[1]);
+            beginStrokeAt(cell[0], cell[1]);
             return;
           }
 
@@ -750,6 +807,7 @@ export default function PatternPreview({
       const onTouchEnd = (e: TouchEvent) => {
         const ts = touchState.current;
         if (ts.mode === 'stroke' && e.touches.length === 0) {
+          strokeSessionRef.current = null;
           latestRef.current.onStrokeEnd?.();
           touchState.current.mode = 'none';
           return;
@@ -790,7 +848,7 @@ export default function PatternPreview({
         window.removeEventListener('mouseup', onMouseUp);
       };
     },
-    [clientToCell, applySingleTapTool, applyStrokeSegment]
+    [clientToCell, applySingleTapTool, beginStrokeAt, applyStrokeSegment]
   );
 
   // Render coordinate rulers + bead pattern + checkerboard empty cells + 5/10 grid lines + optional hover reticle
@@ -955,7 +1013,9 @@ export default function PatternPreview({
 
   const toolHint =
     activeTool === 'brush'
-      ? `画笔（${activeColor?.code ?? '未选色'}）：点击或按住拖动涂改格子颜色 · 按住空格可临时平移`
+      ? pixelPerfect
+        ? `像素完美画笔（${activeColor?.code ?? '未选色'}）：滑动斜线自动消除多余拐角豆，轻松补 1 格细描边 · 按住空格可临时平移`
+        : `自由画笔（${activeColor?.code ?? '未选色'}）：点击或按住拖动涂改格子颜色 · 按住空格可临时平移`
       : activeTool === 'fill'
         ? globalReplace
           ? `整图替色：点击画布上任意颜色，将全图该色号一键替换为 ${activeColor?.code ?? ''}`
@@ -1156,6 +1216,21 @@ export default function PatternPreview({
                   />
                   <span className="font-semibold">{activeColor.code}</span>
                   <ChevronDown className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+
+              {activeTool === 'brush' && (
+                <button
+                  type="button"
+                  onClick={() => setPixelPerfect(v => !v)}
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                    pixelPerfect
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
+                  }`}
+                  title="开启后滑动斜线会自动消除多余的 L 形拐角豆，画出干爽的 1 格细线"
+                >
+                  <span>像素完美：{pixelPerfect ? '开' : '关'}</span>
                 </button>
               )}
 
@@ -1376,18 +1451,35 @@ export default function PatternPreview({
           )}
 
           {/* Contextual sub-mode pill or toast tip right above the thumb dock */}
-          {(toastTip || activeTool === 'eraser' || activeTool === 'fill') && (
+          {(toastTip || activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'fill') && (
             <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-pink-50/70 px-3 py-1 text-[11px] text-pink-800">
               <span className="truncate">
                 {toastTip ||
-                  (activeTool === 'eraser'
-                    ? contiguousErase
-                      ? '橡皮：点击整片同色连擦'
-                      : '橡皮：单格或滑动擦除'
-                    : globalReplace
-                      ? `填充：点击整图替换为 ${activeColor?.code ?? ''}`
-                      : `填充：点击相连区域填为 ${activeColor?.code ?? ''}`)}
+                  (activeTool === 'brush'
+                    ? pixelPerfect
+                      ? '像素完美画笔：斜线自动消拐角，轻松补 1 格内边'
+                      : '自由画笔：单格点击或按住自由涂抹'
+                    : activeTool === 'eraser'
+                      ? contiguousErase
+                        ? '橡皮：点击整片同色连擦'
+                        : '橡皮：单格或滑动擦除'
+                      : globalReplace
+                        ? `填充：点击整图替换为 ${activeColor?.code ?? ''}`
+                        : `填充：点击相连区域填为 ${activeColor?.code ?? ''}`)}
               </span>
+              {activeTool === 'brush' && (
+                <button
+                  type="button"
+                  onClick={() => setPixelPerfect(v => !v)}
+                  className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    pixelPerfect
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-pink-200 bg-white text-gray-700'
+                  }`}
+                >
+                  像素完美：{pixelPerfect ? '开' : '关'}
+                </button>
+              )}
               {activeTool === 'eraser' && (
                 <button
                   type="button"

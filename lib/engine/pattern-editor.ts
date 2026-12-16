@@ -240,3 +240,81 @@ export function replaceColorGlobally(
 
   return changed > 0 ? { ...pattern, cells: nextCells } : pattern;
 }
+
+/**
+ * Pixel-Perfect stroke filter (classic Aseprite algorithm).
+ * Removes redundant L-shaped orthogonal corner cells (`prev -> curr -> next` where
+ * `prev` and `next` are diagonally adjacent) so freehand diagonal lines stay a crisp 1-bead wide.
+ */
+export function filterPixelPerfectPath(
+  rawPath: ReadonlyArray<readonly [number, number]>,
+): Array<[number, number]> {
+  if (rawPath.length === 0) return [];
+
+  const pts: Array<[number, number]> = [];
+  for (const [r, c] of rawPath) {
+    const prev = pts[pts.length - 1];
+    if (!prev || prev[0] !== r || prev[1] !== c) {
+      pts.push([r, c]);
+    }
+  }
+  if (pts.length < 3) return pts;
+
+  const result: Array<[number, number]> = [pts[0]];
+  let i = 1;
+  while (i < pts.length - 1) {
+    const prev = result[result.length - 1];
+    const curr = pts[i];
+    const next = pts[i + 1];
+
+    const prevCurrOrthogonal =
+      Math.abs(prev[0] - curr[0]) + Math.abs(prev[1] - curr[1]) === 1;
+    const currNextOrthogonal =
+      Math.abs(curr[0] - next[0]) + Math.abs(curr[1] - next[1]) === 1;
+    const prevNextDiagonal =
+      Math.abs(prev[0] - next[0]) === 1 && Math.abs(prev[1] - next[1]) === 1;
+
+    if (prevCurrOrthogonal && currNextOrthogonal && prevNextDiagonal) {
+      result.push(next);
+      i += 2;
+    } else {
+      result.push(curr);
+      i += 1;
+    }
+  }
+
+  if (i === pts.length - 1) {
+    result.push(pts[pts.length - 1]);
+  }
+  return result;
+}
+
+/**
+ * Paint a batch of coordinates onto `basePattern` in a single copy pass.
+ * Used by Pixel-Perfect strokes so pruned L-corner cells revert cleanly to their pre-stroke color.
+ */
+export function paintCellsBatch(
+  basePattern: BeadPattern,
+  coords: ReadonlyArray<readonly [number, number]>,
+  targetColorId: string,
+): BeadPattern {
+  if (!targetColorId || coords.length === 0) return basePattern;
+  const { width, height } = basePattern.metadata;
+  const target: BeadCell = { colorId: targetColorId };
+
+  let nextCells: BeadCell[][] | null = null;
+  for (const [r, c] of coords) {
+    if (r < 0 || r >= height || c < 0 || c >= width) continue;
+    const current = (nextCells ?? basePattern.cells)[r][c];
+    if (cellsEqual(current, target)) continue;
+    if (!nextCells) {
+      nextCells = basePattern.cells.slice();
+    }
+    if (nextCells[r] === basePattern.cells[r]) {
+      nextCells[r] = basePattern.cells[r].slice();
+    }
+    nextCells[r][c] = { colorId: targetColorId };
+  }
+
+  return nextCells ? { ...basePattern, cells: nextCells } : basePattern;
+}

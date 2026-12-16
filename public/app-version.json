@@ -1,12 +1,12 @@
 {
-  "versionCode": 7,
-  "versionName": "1.2.3",
+  "versionCode": 8,
+  "versionName": "1.2.4",
   "releasedAt": "2026-12-16",
   "downloadUrl": "https://github.com/LunarXuan/Pindo/releases/latest",
   "fallbackUrl": "https://pindo-eight.vercel.app",
   "notes": [
-    "小屏编辑升级为底部悬浮工具 Dock 与向上弹出选色板，新增一键全屏精修模式",
-    "安卓端新增自动检测更新与手动检查更新，支持一键跳转浏览器下载新版",
-    "导出图纸支持顶部自定义标题信息栏、四边逐格标尺与 5/10 格加粗线"
+    "画笔新增「像素完美」模式（默认开启，可一键开关），滑动斜线自动消除多余 L 形拐角豆，轻松补出干净的 1 格内描边",
+    "小屏编辑升级为底部悬浮工具 Dock 与向上弹出选色板，支持一键全屏精修",
+    "安卓端支持自动检测更新与手动检查更新"
   ]
 }

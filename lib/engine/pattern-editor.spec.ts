@@ -3,9 +3,11 @@ import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
 import {
   eraseCell,
   filterPaletteByRules,
+  filterPixelPerfectPath,
   floodEraseRegion,
   floodFillRegion,
   paintCell,
+  paintCellsBatch,
   remapPatternToPalette,
   replaceColorGlobally,
 } from './pattern-editor';
@@ -90,5 +92,62 @@ describe('pattern-editor', () => {
     expect(replacedColorCount).toBe(1);
     // 'a1' (Red1) remaps to 'b1' (Red2), while empty '.' and 'c1' (Blue) stay untouched
     expect(dumpPattern(remapped)).toEqual(['b1c1', '.b1']);
+  });
+
+  it('prunes redundant L-corners in Pixel-Perfect strokes while preserving straight lines and U-turns', () => {
+    // Classic staircase diagonal -> clean 1px diagonal without fat corners
+    expect(
+      filterPixelPerfectPath([
+        [0, 0],
+        [0, 1],
+        [1, 1],
+        [1, 2],
+        [2, 2],
+      ]),
+    ).toEqual([
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ]);
+
+    // Straight horizontal line stays intact
+    expect(
+      filterPixelPerfectPath([
+        [1, 0],
+        [1, 1],
+        [1, 2],
+        [1, 3],
+      ]),
+    ).toEqual([
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [1, 3],
+    ]);
+
+    // Single dot & consecutive duplicates collapse cleanly
+    expect(filterPixelPerfectPath([[2, 2], [2, 2]])).toEqual([[2, 2]]);
+
+    // U-turn back to start is preserved
+    expect(filterPixelPerfectPath([[0, 0], [0, 1], [0, 0]])).toEqual([[0, 0], [0, 1], [0, 0]]);
+  });
+
+  it('paints Pixel-Perfect batches cleanly from pre-stroke base so pruned corners stay original color', () => {
+    const base = makePattern([
+      ['G', 'G', 'G'],
+      ['G', 'G', 'G'],
+      ['G', 'G', 'G'],
+    ]);
+    const clean = filterPixelPerfectPath([
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 2],
+      [2, 2],
+    ]);
+    const painted = paintCellsBatch(base, clean, 'K');
+    expect(dumpPattern(painted)).toEqual(['KGG', 'GKG', 'GGK']);
+    // Original base remains untouched for undo safety
+    expect(dumpPattern(base)).toEqual(['GGG', 'GGG', 'GGG']);
   });
 });
