@@ -4,11 +4,13 @@ import {
   eraseCell,
   filterPaletteByRules,
   filterPixelPerfectPath,
+  findNearestColors,
   floodEraseRegion,
   floodFillRegion,
   paintCell,
   paintCellsBatch,
   remapPatternToPalette,
+  replaceColorById,
   replaceColorGlobally,
 } from './pattern-editor';
 
@@ -149,5 +151,38 @@ describe('pattern-editor', () => {
     expect(dumpPattern(painted)).toEqual(['KGG', 'GKG', 'GGK']);
     // Original base remains untouched for undo safety
     expect(dumpPattern(base)).toEqual(['GGG', 'GGG', 'GGG']);
+  });
+
+  it('batch-replaces a color by ID into another color or empty cells with exact counts', () => {
+    const p0 = makePattern([
+      ['A', 'B', '.'],
+      ['A', 'C', 'A'],
+    ]);
+
+    // Same-color no-op returns identical reference
+    const noop = replaceColorById(p0, 'A', { colorId: 'A' });
+    expect(noop.replacedCount).toBe(0);
+    expect(noop.pattern).toBe(p0);
+
+    // Replace A -> D (3 beads) while keeping empty '.' untouched
+    const toD = replaceColorById(p0, 'A', { colorId: 'D' });
+    expect(toD.replacedCount).toBe(3);
+    expect(dumpPattern(toD.pattern)).toEqual(['DB.', 'DCD']);
+
+    // Replace D -> empty (transparent)
+    const toEmpty = replaceColorById(toD.pattern, 'D', { colorId: '', isEmpty: true });
+    expect(toEmpty.replacedCount).toBe(3);
+    expect(dumpPattern(toEmpty.pattern)).toEqual(['.B.', '.C.']);
+  });
+
+  it('recommends perceptually nearest bead colors excluding the source color itself', () => {
+    const pal: CompiledBeadColor[] = [
+      { id: 'r1', brand: 'mard', code: 'F01', name: 'Red1', hex: '#E02020', rgb: [224, 32, 32], lab: [50, 68, 48], source: '', license: '' },
+      { id: 'r2', brand: 'mard', code: 'F02', name: 'Red2', hex: '#D82A2A', rgb: [216, 42, 42], lab: [50, 64, 44], source: '', license: '' },
+      { id: 'o1', brand: 'mard', code: 'G01', name: 'Orange', hex: '#F08020', rgb: [240, 128, 32], lab: [66, 36, 62], source: '', license: '' },
+      { id: 'b1', brand: 'mard', code: 'C01', name: 'Blue', hex: '#2060E0', rgb: [32, 96, 224], lab: [43, 22, -68], source: '', license: '' },
+    ];
+    const nearest = findNearestColors(pal[0], pal, 2);
+    expect(nearest.map(c => c.id)).toEqual(['r2', 'o1']);
   });
 });

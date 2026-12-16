@@ -1,5 +1,5 @@
 import type { BeadCell, BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
-import { matchColor } from './color-matcher';
+import { matchColor, oklabDist, rgbToOklab } from './color-matcher';
 
 export type PaletteFilterMode = 'none' | 'include' | 'exclude';
 
@@ -317,4 +317,66 @@ export function paintCellsBatch(
   }
 
   return nextCells ? { ...basePattern, cells: nextCells } : basePattern;
+}
+
+/**
+ * Batch-replace every non-empty cell matching `fromColorId` with either another bead color
+ * or an empty (transparent) cell. Returns the original pattern reference when nothing changes.
+ */
+export function replaceColorById(
+  pattern: BeadPattern,
+  fromColorId: string,
+  replacement: { colorId: string; isEmpty?: boolean },
+): { pattern: BeadPattern; replacedCount: number } {
+  if (!fromColorId) return { pattern, replacedCount: 0 };
+  const targetCell: BeadCell = replacement.isEmpty
+    ? { colorId: '', isEmpty: true }
+    : { colorId: replacement.colorId };
+
+  if (!targetCell.isEmpty && !targetCell.colorId) {
+    return { pattern, replacedCount: 0 };
+  }
+  if (!targetCell.isEmpty && targetCell.colorId === fromColorId) {
+    return { pattern, replacedCount: 0 };
+  }
+
+  let replacedCount = 0;
+  let nextCells: BeadCell[][] | null = null;
+
+  for (let r = 0; r < pattern.metadata.height; r++) {
+    const row = pattern.cells[r];
+    for (let c = 0; c < pattern.metadata.width; c++) {
+      const cell = row[c];
+      if (cell.isEmpty || cell.colorId !== fromColorId) continue;
+      if (!nextCells) nextCells = pattern.cells.slice();
+      if (nextCells[r] === row) nextCells[r] = row.slice();
+      nextCells[r][c] = targetCell.isEmpty ? { colorId: '', isEmpty: true } : { colorId: targetCell.colorId };
+      replacedCount++;
+    }
+  }
+
+  return nextCells
+    ? { pattern: { ...pattern, cells: nextCells }, replacedCount }
+    : { pattern, replacedCount: 0 };
+}
+
+/**
+ * Return up to `limit` perceptually closest bead colors to `sourceColor` from `candidates`,
+ * excluding `sourceColor` itself (ordered by Oklab distance).
+ */
+export function findNearestColors(
+  sourceColor: CompiledBeadColor,
+  candidates: CompiledBeadColor[],
+  limit: number = 6,
+): CompiledBeadColor[] {
+  const srcLab = rgbToOklab(sourceColor.rgb[0], sourceColor.rgb[1], sourceColor.rgb[2]);
+  return candidates
+    .filter(c => c.id !== sourceColor.id)
+    .map(c => ({
+      color: c,
+      dist: oklabDist(srcLab, rgbToOklab(c.rgb[0], c.rgb[1], c.rgb[2])),
+    }))
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, Math.max(0, limit))
+    .map(item => item.color);
 }

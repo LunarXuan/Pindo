@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
+  ArrowLeftRight,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
   Eraser,
+  Eye,
   Grid3X3,
   Hand,
   Maximize2,
@@ -23,10 +26,12 @@ import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
 import {
   eraseCell,
   filterPixelPerfectPath,
+  findNearestColors,
   floodEraseRegion,
   floodFillRegion,
   paintCell,
   paintCellsBatch,
+  replaceColorById,
   replaceColorGlobally,
 } from '@/lib/engine/pattern-editor';
 import {
@@ -158,6 +163,14 @@ export default function PatternPreview({
   const [pickerSort, setPickerSort] = useState<'code' | 'hue'>('code');
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerSeries, setPickerSeries] = useState<string>('ALL');
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceFromId, setReplaceFromId] = useState('');
+  const [replaceToId, setReplaceToId] = useState('');
+  const [replaceToEmpty, setReplaceToEmpty] = useState(false);
+  const [replaceFromSort, setReplaceFromSort] = useState<'desc' | 'asc'>('desc');
+  const [replaceTargetScope, setReplaceTargetScope] = useState<'near' | 'used' | 'all'>('near');
+  const [replaceTargetSearch, setReplaceTargetSearch] = useState('');
+  const [replaceLocate, setReplaceLocate] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [toastTip, setToastTip] = useState<string>('');
 
@@ -229,6 +242,66 @@ export default function PatternPreview({
     }
     return sorted;
   }, [pickerScope, pickerSearch, pickerSeries, pickerSort, usedColorItems, availableColors]);
+
+  // Derived batch-replace selections (always stay valid as pattern updates, zero effect sync needed)
+  const sortedReplaceFromItems = useMemo(() => {
+    const items = [...usedColorItems];
+    if (replaceFromSort === 'asc') {
+      items.sort((a, b) => a.count - b.count || a.color.code.localeCompare(b.color.code, 'zh-Hans-CN', { numeric: true }));
+    }
+    return items;
+  }, [usedColorItems, replaceFromSort]);
+
+  const effectiveReplaceFromItem = useMemo(() => {
+    if (sortedReplaceFromItems.length === 0) return null;
+    const found = sortedReplaceFromItems.find(item => item.color.id === replaceFromId);
+    return found ?? sortedReplaceFromItems[0];
+  }, [sortedReplaceFromItems, replaceFromId]);
+
+  const replaceFromColor = effectiveReplaceFromItem?.color ?? null;
+
+  const nearestUsedTargets = useMemo(() => {
+    if (!replaceFromColor) return [];
+    const usedPool = usedColorItems.map(item => item.color);
+    return findNearestColors(replaceFromColor, usedPool, 6);
+  }, [replaceFromColor, usedColorItems]);
+
+  const nearestAllTargets = useMemo(() => {
+    if (!replaceFromColor) return [];
+    const usedIds = new Set(nearestUsedTargets.map(c => c.id));
+    const others = availableColors.filter(c => !usedIds.has(c.id));
+    return findNearestColors(replaceFromColor, others, 6);
+  }, [replaceFromColor, nearestUsedTargets, availableColors]);
+
+  const effectiveReplaceToColor = useMemo(() => {
+    if (replaceToEmpty || !replaceFromColor) return null;
+    const picked = colorMap.get(replaceToId);
+    if (picked && picked.id !== replaceFromColor.id) return picked;
+    return nearestUsedTargets[0] ?? nearestAllTargets[0] ?? null;
+  }, [replaceToEmpty, replaceFromColor, colorMap, replaceToId, nearestUsedTargets, nearestAllTargets]);
+
+  const displayedReplaceTargets = useMemo(() => {
+    if (!replaceFromColor) return [];
+    const query = replaceTargetSearch.trim().toUpperCase();
+    const base =
+      replaceTargetScope === 'used'
+        ? usedColorItems.map(item => item.color).filter(c => c.id !== replaceFromColor.id)
+        : availableColors.filter(c => c.id !== replaceFromColor.id);
+    const filtered = query
+      ? base.filter(c => c.code.toUpperCase().includes(query) || c.name.toUpperCase().includes(query))
+      : base;
+    if (replaceTargetScope === 'all') {
+      return [...filtered].sort((a, b) => a.code.localeCompare(b.code, 'zh-Hans-CN', { numeric: true }));
+    }
+    return filtered;
+  }, [replaceFromColor, replaceTargetScope, replaceTargetSearch, usedColorItems, availableColors]);
+
+  const effectiveHighlightIds = useMemo(() => {
+    if (editable && replaceOpen && replaceLocate && replaceFromColor) {
+      return new Set([replaceFromColor.id]);
+    }
+    return highlightedColorIds;
+  }, [editable, replaceOpen, replaceLocate, replaceFromColor, highlightedColorIds]);
 
   const showQuickTip = useCallback((msg: string) => {
     setToastTip(msg);
@@ -863,7 +936,7 @@ export default function PatternPreview({
     canvas.width = totalW;
     canvas.height = totalH;
     const ctx = canvas.getContext('2d')!;
-    const hasHighlightFilter = Boolean(highlightedColorIds && highlightedColorIds.size > 0);
+    const hasHighlightFilter = Boolean(effectiveHighlightIds && effectiveHighlightIds.size > 0);
     const half = CELL_SIZE / 2;
 
     ctx.fillStyle = '#FFFFFF';
@@ -906,7 +979,7 @@ export default function PatternPreview({
         }
 
         const color = colorMap.get(cell.colorId);
-        const isHighlighted = !hasHighlightFilter || highlightedColorIds!.has(cell.colorId);
+        const isHighlighted = !hasHighlightFilter || effectiveHighlightIds!.has(cell.colorId);
         ctx.fillStyle = color?.hex ?? '#E5E7EB';
         ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
         if (!isHighlighted) {
@@ -961,7 +1034,7 @@ export default function PatternPreview({
         ctx.strokeRect(px + 1, py + 1, CELL_SIZE - 2, CELL_SIZE - 2);
       }
     }
-  }, [pattern, colorMap, showGrid, showCodes, highlightedColorIds, editable, activeTool, spaceHeld, hoverCell]);
+  }, [pattern, colorMap, showGrid, showCodes, effectiveHighlightIds, editable, activeTool, spaceHeld, hoverCell]);
 
   const handleLegacyClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (dragState.current.moved) {
@@ -973,8 +1046,35 @@ export default function PatternPreview({
     if (cell) onCellClick(cell[0], cell[1], e.shiftKey);
   };
 
+  const toggleReplacePanel = () => {
+    setReplaceOpen(prev => {
+      const next = !prev;
+      if (next) {
+        setPickerOpen(false);
+      }
+      return next;
+    });
+  };
+
+  const handleApplyBatchReplace = () => {
+    if (!pattern || !onPatternChange || !replaceFromColor) return;
+    if (!replaceToEmpty && !effectiveReplaceToColor) return;
+    const replacement = replaceToEmpty
+      ? { colorId: '', isEmpty: true }
+      : { colorId: effectiveReplaceToColor!.id };
+    const { pattern: next, replacedCount } = replaceColorById(pattern, replaceFromColor.id, replacement);
+    if (replacedCount === 0 || next === pattern) return;
+    onPatternChange(next, true);
+    showQuickTip(
+      replaceToEmpty
+        ? `已将 ${replacedCount} 颗 ${replaceFromColor.code} 批量清空为空豆`
+        : `已将 ${replacedCount} 颗 ${replaceFromColor.code} 批量替换为 ${effectiveReplaceToColor!.code}`,
+    );
+  };
+
   const selectTool = (tool: EditorTool) => {
     onActiveToolChange?.(tool);
+    setReplaceOpen(false);
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024;
     if (isDesktop && (tool === 'brush' || tool === 'fill')) {
       setPickerOpen(true);
@@ -1036,7 +1136,271 @@ export default function PatternPreview({
     { id: 'eyedropper', label: '取色', icon: Pipette, title: '吸取画布上格子的颜色' },
   ] as const;
 
-  const showMobileDock = editable && (isFullscreen || canvasInView);
+  const showMobileDock = editable && (isFullscreen || canvasInView || replaceOpen);
+
+  const renderBatchReplaceContent = (compact: boolean) => {
+    const fromCount = effectiveReplaceFromItem?.count ?? 0;
+    const canApply = Boolean(replaceFromColor && fromCount > 0 && (replaceToEmpty || effectiveReplaceToColor));
+
+    return (
+      <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
+        {/* Header bar: Source -> Target preview + Locate toggle + Execute button */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-semibold text-gray-800">批量替换</span>
+            {replaceFromColor ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-black/15 px-2 py-0.5 font-bold"
+                style={{ backgroundColor: replaceFromColor.hex, color: contrastText(replaceFromColor.rgb) }}
+              >
+                {replaceFromColor.code}
+                <span className="font-normal opacity-85">×{fromCount}</span>
+              </span>
+            ) : (
+              <span className="text-gray-400">无可替换颜色</span>
+            )}
+            <ArrowRight className="h-3.5 w-3.5 text-gray-400" />
+            {replaceToEmpty ? (
+              <span className="inline-flex items-center rounded-md border border-dashed border-gray-400 bg-white px-2 py-0.5 font-semibold text-gray-600">
+                空豆(透明)
+              </span>
+            ) : effectiveReplaceToColor ? (
+              <span
+                className="inline-flex items-center rounded-md border border-black/15 px-2 py-0.5 font-bold"
+                style={{ backgroundColor: effectiveReplaceToColor.hex, color: contrastText(effectiveReplaceToColor.rgb) }}
+              >
+                {effectiveReplaceToColor.code}
+              </span>
+            ) : (
+              <span className="text-gray-400">选目标色</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {replaceFromColor && (
+              <button
+                type="button"
+                onClick={() => setReplaceLocate(v => !v)}
+                className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition ${
+                  replaceLocate
+                    ? 'border-pink-400 bg-pink-50 text-pink-700'
+                    : 'border-gray-200 bg-white text-gray-600 hover:border-pink-300'
+                }`}
+                title="高亮画布上所有该原色的位置，方便确认再替换"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span>定位原色</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleApplyBatchReplace}
+              disabled={!canApply}
+              className="inline-flex h-8 items-center justify-center rounded-lg bg-pink-500 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              确认替换{fromCount > 0 ? ` (${fromCount}颗)` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setReplaceOpen(false)}
+              aria-label="关闭批量替换"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-gray-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {sortedReplaceFromItems.length === 0 ? (
+          <p className="py-3 text-center text-xs text-gray-400">当前图纸没有可替换的有色豆子</p>
+        ) : (
+          <div className="grid gap-2.5 lg:grid-cols-2">
+            {/* Step 1: Pick source color from current pattern */}
+            <div className="rounded-lg border border-gray-200 bg-white p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-gray-600">
+                  1. 选择原色（当前 {sortedReplaceFromItems.length} 色）
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReplaceFromSort(s => (s === 'desc' ? 'asc' : 'desc'))}
+                  className="rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[11px] text-gray-600 hover:border-pink-300"
+                >
+                  {replaceFromSort === 'desc' ? '按颗数多→少' : '杂色优先(少→多)'}
+                </button>
+              </div>
+              <div className={`${compact ? 'max-h-24' : 'max-h-32'} overflow-y-auto pr-0.5`}>
+                <div className="grid grid-cols-4 gap-1 sm:grid-cols-6">
+                  {sortedReplaceFromItems.map(({ color, count }) => {
+                    const active = replaceFromColor?.id === color.id;
+                    return (
+                      <button
+                        key={color.id}
+                        type="button"
+                        onClick={() => setReplaceFromId(color.id)}
+                        title={`原色 ${color.code}（${count} 颗）`}
+                        style={{ backgroundColor: color.hex, color: contrastText(color.rgb) }}
+                        className={`flex h-8 items-center justify-center gap-0.5 rounded-md border px-1 text-[11px] font-bold transition ${
+                          active
+                            ? 'border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                            : 'border-black/15 hover:opacity-90'
+                        }`}
+                      >
+                        <span>{color.code}</span>
+                        <span className="text-[10px] font-normal opacity-80">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Step 2: Pick target color (nearest suggestions / used / full palette / empty) */}
+            <div className="rounded-lg border border-gray-200 bg-white p-2 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="inline-flex rounded-md bg-gray-100 p-0.5 text-[11px] font-medium">
+                  {(
+                    [
+                      { id: 'near', label: '推荐相近色' },
+                      { id: 'used', label: '当前用色' },
+                      { id: 'all', label: '全部色板' },
+                    ] as const
+                  ).map(tab => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setReplaceTargetScope(tab.id)}
+                      className={`rounded px-2 py-0.5 transition ${
+                        replaceTargetScope === tab.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setReplaceToEmpty(v => !v)}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                    replaceToEmpty
+                      ? 'border-pink-500 bg-pink-50 text-pink-700'
+                      : 'border-dashed border-gray-300 bg-white text-gray-600 hover:border-pink-300'
+                  }`}
+                >
+                  替换为空豆
+                </button>
+              </div>
+
+              {replaceTargetScope === 'all' && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+                  <input
+                    value={replaceTargetSearch}
+                    onChange={e => setReplaceTargetSearch(e.target.value)}
+                    placeholder="搜目标色号 (如 H07、E21)..."
+                    className="h-7 w-full rounded-md border border-gray-200 bg-gray-50 pl-7 pr-2 text-xs outline-none focus:border-pink-400 focus:bg-white"
+                  />
+                </div>
+              )}
+
+              <div className={`${compact ? 'max-h-24' : 'max-h-32'} overflow-y-auto pr-0.5`}>
+                {replaceTargetScope === 'near' ? (
+                  <div className="space-y-1.5">
+                    {nearestUsedTargets.length > 0 && (
+                      <div>
+                        <p className="mb-1 text-[10px] text-gray-400">当前图纸最相近色（适合合并杂色）</p>
+                        <div className="grid grid-cols-6 gap-1">
+                          {nearestUsedTargets.map(color => {
+                            const selected = !replaceToEmpty && effectiveReplaceToColor?.id === color.id;
+                            return (
+                              <button
+                                key={color.id}
+                                type="button"
+                                onClick={() => {
+                                  setReplaceToEmpty(false);
+                                  setReplaceToId(color.id);
+                                }}
+                                title={`${color.code} ${color.name}`}
+                                style={{ backgroundColor: color.hex, color: contrastText(color.rgb) }}
+                                className={`flex h-8 items-center justify-center rounded-md border text-[11px] font-bold transition ${
+                                  selected
+                                    ? 'border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                                    : 'border-black/15 hover:opacity-90'
+                                }`}
+                              >
+                                {color.code}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {nearestAllTargets.length > 0 && (
+                      <div>
+                        <p className="mb-1 text-[10px] text-gray-400">色板其他相近色</p>
+                        <div className="grid grid-cols-6 gap-1">
+                          {nearestAllTargets.map(color => {
+                            const selected = !replaceToEmpty && effectiveReplaceToColor?.id === color.id;
+                            return (
+                              <button
+                                key={color.id}
+                                type="button"
+                                onClick={() => {
+                                  setReplaceToEmpty(false);
+                                  setReplaceToId(color.id);
+                                }}
+                                title={`${color.code} ${color.name}`}
+                                style={{ backgroundColor: color.hex, color: contrastText(color.rgb) }}
+                                className={`flex h-8 items-center justify-center rounded-md border text-[11px] font-bold transition ${
+                                  selected
+                                    ? 'border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                                    : 'border-black/15 hover:opacity-90'
+                                }`}
+                              >
+                                {color.code}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : displayedReplaceTargets.length === 0 ? (
+                  <p className="py-3 text-center text-xs text-gray-400">未找到匹配的目标色号</p>
+                ) : (
+                  <div className="grid grid-cols-5 gap-1 sm:grid-cols-6">
+                    {displayedReplaceTargets.map(color => {
+                      const selected = !replaceToEmpty && effectiveReplaceToColor?.id === color.id;
+                      return (
+                        <button
+                          key={color.id}
+                          type="button"
+                          onClick={() => {
+                            setReplaceToEmpty(false);
+                            setReplaceToId(color.id);
+                          }}
+                          title={`${color.code} ${color.name}`}
+                          style={{ backgroundColor: color.hex, color: contrastText(color.rgb) }}
+                          className={`flex h-8 items-center justify-center rounded-md border text-[11px] font-bold transition ${
+                            selected
+                              ? 'border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                              : 'border-black/15 hover:opacity-90'
+                          }`}
+                        >
+                          {color.code}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   const renderPickerContent = (compact: boolean) => (
     <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
@@ -1202,7 +1566,10 @@ export default function PatternPreview({
               {activeColor && (
                 <button
                   type="button"
-                  onClick={() => setPickerOpen(o => !o)}
+                  onClick={() => {
+                    setReplaceOpen(false);
+                    setPickerOpen(o => !o);
+                  }}
                   className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs sm:text-sm font-medium shadow-sm transition ${
                     pickerOpen
                       ? 'border-pink-400 bg-pink-50 text-pink-800'
@@ -1218,6 +1585,20 @@ export default function PatternPreview({
                   <ChevronDown className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={toggleReplacePanel}
+                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs sm:text-sm font-medium shadow-sm transition ${
+                  replaceOpen
+                    ? 'border-pink-400 bg-pink-50 text-pink-700'
+                    : 'border-gray-200 bg-white text-gray-700 hover:border-pink-300'
+                }`}
+                title="把图纸中某种颜色一键批量替换为另一种颜色或空豆"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                <span>批量替换</span>
+              </button>
 
               {activeTool === 'brush' && (
                 <button
@@ -1302,7 +1683,23 @@ export default function PatternPreview({
             </div>
           )}
 
-          {/* Mobile quick reset pill when edited */}
+          {/* Mobile quick batch-replace & reset pills */}
+          {editable && (
+            <button
+              type="button"
+              onClick={toggleReplacePanel}
+              title="把图纸中某种颜色一键批量替换为另一种颜色"
+              className={`${btn} lg:hidden border px-2 ${
+                replaceOpen
+                  ? 'border-pink-400 bg-pink-50 text-pink-700'
+                  : 'border-gray-200 bg-white text-gray-700 hover:border-pink-300'
+              }`}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>批量替换</span>
+            </button>
+          )}
+
           {editable && canResetEdits && (
             <button
               type="button"
@@ -1388,6 +1785,16 @@ export default function PatternPreview({
             {renderPickerContent(false)}
           </div>
         )}
+
+        {/* Desktop collapsible batch color replace panel (kept inside sticky header) */}
+        {editable && replaceOpen && (
+          <div
+            data-testid="desktop-replace-panel"
+            className="hidden lg:block rounded-xl border border-pink-200 bg-pink-50/35 p-3 shadow-inner"
+          >
+            {renderBatchReplaceContent(false)}
+          </div>
+        )}
       </div>
 
       {/* Scrollable & Zoomable Bead Canvas */}
@@ -1447,6 +1854,16 @@ export default function PatternPreview({
               className="border-b border-gray-200 bg-gray-50/98 px-2.5 py-2.5 shadow-inner"
             >
               {renderPickerContent(true)}
+            </div>
+          )}
+
+          {/* Upward-expanding batch color replace sheet */}
+          {replaceOpen && (
+            <div
+              data-testid="mobile-replace-sheet"
+              className="border-b border-pink-200 bg-pink-50/95 px-2.5 py-2.5 shadow-inner"
+            >
+              {renderBatchReplaceContent(true)}
             </div>
           )}
 
@@ -1539,7 +1956,10 @@ export default function PatternPreview({
               <button
                 type="button"
                 aria-label="展开或收起选色板"
-                onClick={() => setPickerOpen(o => !o)}
+                onClick={() => {
+                  setReplaceOpen(false);
+                  setPickerOpen(o => !o);
+                }}
                 className={`inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-semibold shadow-sm transition ${
                   pickerOpen
                     ? 'border-pink-400 bg-pink-50 text-pink-800'
