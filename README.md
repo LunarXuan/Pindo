@@ -13,7 +13,7 @@
 </p>
 
 <p>
-  <a href="https://pindo-eight.vercel.app"><img src="https://img.shields.io/badge/Live%20Demo-Vercel-ec4899?style=flat-square&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="https://pindo.wiki"><img src="https://img.shields.io/badge/Live%20Demo-pindo.wiki-ec4899?style=flat-square" alt="Live Demo" /></a>
   <a href="https://github.com/LunarXuan/Pindo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LunarXuan/Pindo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-2563eb?style=flat-square" alt="License GPL-3.0-only" /></a>
   <img src="https://img.shields.io/badge/Next.js-16%20Static-111827?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://pindo-eight.vercel.app"><strong>Try Online</strong></a> ·
+  <a href="https://pindo.wiki"><strong>Try Online (pindo.wiki)</strong></a> ·
   <a href="#visual-showcase">Showcase</a> ·
   <a href="#perceptual-color-engine">Color Engine</a> ·
   <a href="#supported-bead-brands">Brand Palettes</a> ·
@@ -130,7 +130,7 @@ Pindo replaces naive RGB Euclidean distance and hard bit-binning with a modern p
 
 ### Option 1 — Online Demo
 
-Open **[pindo-eight.vercel.app](https://pindo-eight.vercel.app)** directly in any modern browser.
+Open **[pindo.wiki](https://pindo.wiki)** directly in any modern browser (mirror: [pindo-eight.vercel.app](https://pindo-eight.vercel.app)).
 
 ### Option 2 — Windows 1-Click Launcher
 

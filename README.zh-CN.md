@@ -13,7 +13,7 @@
 </p>
 
 <p>
-  <a href="https://pindo-eight.vercel.app"><img src="https://img.shields.io/badge/在线体验-Vercel-ec4899?style=flat-square&logo=vercel&logoColor=white" alt="在线体验" /></a>
+  <a href="https://pindo.wiki"><img src="https://img.shields.io/badge/在线体验-pindo.wiki-ec4899?style=flat-square" alt="在线体验" /></a>
   <a href="https://github.com/LunarXuan/Pindo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LunarXuan/Pindo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI 状态" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/开源协议-GPL--3.0--only-2563eb?style=flat-square" alt="GPL-3.0-only" /></a>
   <img src="https://img.shields.io/badge/Next.js-16%20静态导出-111827?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
@@ -21,7 +21,7 @@
 </p>
 
 <p>
-  <a href="https://pindo-eight.vercel.app"><strong>立即在线体验</strong></a> ·
+  <a href="https://pindo.wiki"><strong>立即在线体验 (pindo.wiki)</strong></a> ·
   <a href="#效果示例">效果示例</a> ·
   <a href="#感知色彩引擎">色彩引擎</a> ·
   <a href="#支持品牌色板">支持色板</a> ·
@@ -130,7 +130,7 @@ Pindo 针对真实拼豆色板（尤其是 291 色高密度色板）专门重构
 
 ### 方式一：直接在线使用
 
-打开 **[pindo-eight.vercel.app](https://pindo-eight.vercel.app)** 即可使用，无需安装。
+打开 **[pindo.wiki](https://pindo.wiki)** 即可直连使用，无需安装（海外备用地址：[pindo-eight.vercel.app](https://pindo-eight.vercel.app)）。
 
 ### 方式二：Windows 一键启动
 
