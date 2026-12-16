@@ -21,7 +21,8 @@ export interface AppUpdaterPlugin {
 
 export const AppUpdater = registerPlugin<AppUpdaterPlugin>('AppUpdater');
 
-export const PRIMARY_VERSION_URL = 'https://pindo-eight.vercel.app/app-version.json';
+export const PRIMARY_VERSION_URL = 'https://pindo.wiki/app-version.json';
+export const SECONDARY_VERSION_URL = 'https://pindo-eight.vercel.app/app-version.json';
 export const GITHUB_RELEASE_API_URL = 'https://api.github.com/repos/LunarXuan/Pindo/releases/latest';
 export const DEFAULT_DOWNLOAD_URL = 'https://github.com/LunarXuan/Pindo/releases/latest';
 
@@ -240,6 +241,7 @@ export async function checkForAndroidUpdate(): Promise<UpdateCheckResult | null>
     parse: (raw: unknown) => RemoteVersionInfo | null;
   }> = [
     { url: `${PRIMARY_VERSION_URL}?t=${bust}`, parse: parseVercelVersionPayload },
+    { url: `${SECONDARY_VERSION_URL}?t=${bust}`, parse: parseVercelVersionPayload },
     { url: GITHUB_RELEASE_API_URL, parse: parseGithubReleasePayload },
   ];
 

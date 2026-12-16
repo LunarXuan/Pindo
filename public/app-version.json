@@ -3,7 +3,7 @@
   "versionName": "1.2.5",
   "releasedAt": "2026-12-16",
   "downloadUrl": "https://github.com/LunarXuan/Pindo/releases/latest",
-  "fallbackUrl": "https://pindo-eight.vercel.app",
+  "fallbackUrl": "https://pindo.wiki",
   "notes": [
     "图片编辑新增「批量替换」面板，支持直接按色号把一种颜色一键替换为另一种颜色（含相近色智能推荐、原色画布定位及替换为空豆）",
     "画笔新增「像素完美」模式，滑动斜线自动消除多余 L 形拐角豆",
