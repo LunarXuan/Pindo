@@ -3,9 +3,12 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   ChevronDown,
+  ChevronUp,
   Eraser,
   Grid3X3,
   Hand,
+  Maximize2,
+  Minimize2,
   PaintBucket,
   Paintbrush,
   Pipette,
@@ -14,6 +17,7 @@ import {
   Search,
   Type,
   Undo2,
+  X,
 } from 'lucide-react';
 import type { BeadPattern, CompiledBeadColor } from '@/lib/types/bead';
 import {
@@ -135,10 +139,13 @@ export default function PatternPreview({
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapElRef = useRef<HTMLDivElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [showGrid, setShowGrid] = useState(true);
   const [showCodes, setShowCodes] = useState(true);
   const [hoverCell, setHoverCell] = useState<[number, number] | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [canvasInView, setCanvasInView] = useState(false);
 
   // Editor sub-options & color picker drawer state
   const [contiguousErase, setContiguousErase] = useState(false);
@@ -230,9 +237,8 @@ export default function PatternPreview({
     return () => window.clearTimeout(timer);
   }, [toastTip]);
 
-  // Keyboard shortcuts: Ctrl/Cmd+Z, Ctrl/Cmd+Y / Ctrl+Shift+Z, and Spacebar temporary pan
+  // Keyboard shortcuts: Escape to exit fullscreen; Ctrl/Cmd+Z, Ctrl/Cmd+Y / Ctrl+Shift+Z, Spacebar temporary pan
   useEffect(() => {
-    if (!editable) return;
     const isTypingTarget = (el: EventTarget | null) => {
       if (!(el instanceof HTMLElement)) return false;
       const tag = el.tagName;
@@ -240,7 +246,12 @@ export default function PatternPreview({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      if (e.key === 'Escape' && isFullscreen) {
+        e.preventDefault();
+        setIsFullscreen(false);
+        return;
+      }
+      if (!editable || isTypingTarget(e.target)) return;
       if (e.code === 'Space') {
         setSpaceHeld(true);
       }
@@ -262,7 +273,46 @@ export default function PatternPreview({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [editable, onUndo, onRedo]);
+  }, [editable, isFullscreen, onUndo, onRedo]);
+
+  // When entering fullscreen, ensure the pattern comfortably fills the viewport width
+  useEffect(() => {
+    if (!isFullscreen || !pattern) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const el = wrapElRef.current;
+      if (!el) return;
+      const availW = Math.max(160, el.clientWidth - 8);
+      const ruler = computeRulerSize(CELL_SIZE, Math.max(pattern.metadata.width, pattern.metadata.height));
+      const canvasW = pattern.metadata.width * CELL_SIZE + ruler * 2;
+      const fitted = Math.max(0.25, Math.min(1, +(availW / canvasW).toFixed(2)));
+      setZoom(prev => (prev < fitted ? fitted : prev));
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isFullscreen, pattern]);
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  // Track whether the canvas section is visible so the mobile bottom dock appears only when editing/viewing canvas
+  useEffect(() => {
+    if (!editable || !pattern) return;
+    const target = canvasBoxRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        const entry = entries[0];
+        if (entry) setCanvasInView(entry.isIntersecting);
+      },
+      { threshold: 0.04, rootMargin: '0px 0px -32px 0px' },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [editable, pattern]);
 
   const previewRulerSize = pattern
     ? computeRulerSize(CELL_SIZE, Math.max(pattern.metadata.width, pattern.metadata.height))
@@ -867,8 +917,21 @@ export default function PatternPreview({
 
   const selectTool = (tool: EditorTool) => {
     onActiveToolChange?.(tool);
-    if (tool === 'brush' || tool === 'fill') {
+    const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 1024;
+    if (isDesktop && (tool === 'brush' || tool === 'fill')) {
       setPickerOpen(true);
+    } else if (!isDesktop && tool !== 'brush' && tool !== 'fill') {
+      setPickerOpen(false);
+    }
+  };
+
+  const handlePickSwatch = (colorId: string) => {
+    onSelectedColorIdChange?.(colorId);
+    if (activeTool === 'pan' || activeTool === 'eraser' || activeTool === 'eyedropper') {
+      onActiveToolChange?.('brush');
+    }
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setPickerOpen(false);
     }
   };
 
@@ -905,316 +968,525 @@ export default function PatternPreview({
             ? '取色吸管：点击画布上任意格子拾取它的色号，拾取后自动切回画笔'
             : '';
 
+  const editorTools = [
+    { id: 'pan', label: '拖拽', icon: Hand, title: '拖拽移动画布 / 双指缩放' },
+    { id: 'brush', label: '画笔', icon: Paintbrush, title: '点击或按住连续涂抹改色' },
+    { id: 'fill', label: '填充', icon: PaintBucket, title: '同色连通填充或整图批量替色' },
+    { id: 'eraser', label: '橡皮', icon: Eraser, title: '擦除为空豆（支持区域连擦）' },
+    { id: 'eyedropper', label: '取色', icon: Pipette, title: '吸取画布上格子的颜色' },
+  ] as const;
+
+  const showMobileDock = editable && (isFullscreen || canvasInView);
+
+  const renderPickerContent = (compact: boolean) => (
+    <div className={compact ? 'space-y-2' : 'space-y-2.5'}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg bg-gray-200/80 p-0.5 text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setPickerScope('used')}
+            className={`rounded-md px-2.5 py-1 transition ${
+              pickerScope === 'used' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+            }`}
+          >
+            当前用色 ({usedColorItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPickerScope('all')}
+            className={`rounded-md px-2.5 py-1 transition ${
+              pickerScope === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+            }`}
+          >
+            全部色板 ({availableColors.length})
+          </button>
+        </div>
+
+        <div className="flex flex-1 sm:flex-initial items-center gap-1.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setPickerSort(s => (s === 'code' ? 'hue' : 'code'))}
+            className="shrink-0 rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:border-pink-300"
+          >
+            {pickerSort === 'code' ? '色号排序' : '色相排序'}
+          </button>
+          <div className="relative flex-1 min-w-[100px] sm:w-44">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
+            <input
+              value={pickerSearch}
+              onChange={e => setPickerSearch(e.target.value)}
+              placeholder="搜色号..."
+              className="h-8 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-2 text-xs outline-none focus:border-pink-400"
+            />
+          </div>
+          {compact && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              aria-label="收起选色板"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-500 hover:text-gray-800"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {pickerScope === 'all' && seriesTabs.length > 2 && (
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs">
+          {seriesTabs.map(ser => (
+            <button
+              key={ser}
+              type="button"
+              onClick={() => setPickerSeries(ser)}
+              className={`shrink-0 rounded-md border px-2 py-0.5 transition ${
+                pickerSeries === ser
+                  ? 'border-pink-500 bg-pink-500 text-white'
+                  : 'border-gray-200 bg-white text-gray-600 hover:border-pink-300'
+              }`}
+            >
+              {ser === 'ALL' ? '全部' : ser}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className={`${compact ? 'max-h-36' : 'max-h-40'} overflow-y-auto pr-0.5`}>
+        {displayedPickerColors.length === 0 ? (
+          <p className="py-4 text-center text-xs text-gray-400">未找到匹配的色号</p>
+        ) : (
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-12">
+            {displayedPickerColors.map(color => {
+              const isSelected = activeColor?.id === color.id;
+              return (
+                <button
+                  key={color.id}
+                  type="button"
+                  onClick={() => handlePickSwatch(color.id)}
+                  title={`${color.code} ${color.name}`}
+                  style={{
+                    backgroundColor: color.hex,
+                    color: contrastText(color.rgb),
+                  }}
+                  className={`flex h-9 items-center justify-center rounded-lg border text-xs font-bold tracking-tight transition ${
+                    isSelected
+                      ? 'scale-[1.03] border-pink-500 ring-2 ring-pink-400 ring-offset-1'
+                      : 'border-black/15 hover:scale-[1.02]'
+                  }`}
+                >
+                  {color.code}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-2.5 sm:space-y-3 p-0.5 sm:p-2">
-      {/* Row 1: Primary Toolbar (Editing tools + Active swatch + Undo/Redo + Zoom/View) */}
-      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-        {editable && (
-          <>
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-gray-200 bg-gray-100/90 p-1">
-              {(
-                [
-                  { id: 'pan', label: '拖拽', icon: Hand, title: '拖拽移动画布 / 双指缩放' },
-                  { id: 'brush', label: '画笔', icon: Paintbrush, title: '点击或按住连续涂抹改色' },
-                  { id: 'fill', label: '填充', icon: PaintBucket, title: '同色连通填充或整图批量替色' },
-                  { id: 'eraser', label: '橡皮', icon: Eraser, title: '擦除为空豆（支持区域连擦）' },
-                  { id: 'eyedropper', label: '取色', icon: Pipette, title: '吸取画布上格子的颜色' },
-                ] as const
-              ).map(item => {
+    <div
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-[#f7f4ee] pt-[env(safe-area-inset-top)]'
+          : 'space-y-2.5 sm:space-y-3 p-0.5 sm:p-2'
+      }
+    >
+      {/* Top Bar: sticky on desktop (>=1024px); compact view controls on mobile (<1024px) */}
+      <div
+        className={
+          isFullscreen
+            ? 'shrink-0 border-b border-gray-200 bg-white/95 px-2.5 py-2 backdrop-blur-sm space-y-2'
+            : 'lg:sticky lg:top-2 lg:z-20 lg:rounded-xl lg:border lg:border-gray-100 lg:bg-white/95 lg:p-2 lg:shadow-sm lg:backdrop-blur-sm space-y-2'
+        }
+      >
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+          {isFullscreen && (
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(false)}
+              className={`${btn} border border-gray-200 bg-white px-2 text-gray-800 hover:bg-gray-100`}
+              title="退出全屏精修 (Esc)"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+              <span>退出</span>
+            </button>
+          )}
+
+          {/* Desktop editing toolbar (on mobile <1024px, moved to thumb-friendly bottom dock) */}
+          {editable && (
+            <div className="hidden lg:flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-gray-200 bg-gray-100/90 p-1">
+                {editorTools.map(item => {
+                  const Icon = item.icon;
+                  const active = activeTool === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      title={item.title}
+                      onClick={() => selectTool(item.id)}
+                      className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition ${
+                        active
+                          ? 'bg-pink-500 text-white shadow-sm'
+                          : 'text-gray-700 hover:bg-white/80'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeColor && (
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(o => !o)}
+                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs sm:text-sm font-medium shadow-sm transition ${
+                    pickerOpen
+                      ? 'border-pink-400 bg-pink-50 text-pink-800'
+                      : 'border-gray-200 bg-white text-gray-800 hover:border-pink-300'
+                  }`}
+                  title="点击展开或收起选色板"
+                >
+                  <span
+                    className="h-5 w-5 shrink-0 rounded-md border border-black/15 shadow-inner"
+                    style={{ backgroundColor: activeColor.hex }}
+                  />
+                  <span className="font-semibold">{activeColor.code}</span>
+                  <ChevronDown className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+                </button>
+              )}
+
+              {activeTool === 'eraser' && (
+                <button
+                  type="button"
+                  onClick={() => setContiguousErase(v => !v)}
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                    contiguousErase
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
+                  }`}
+                  title="开启后点击一下即可把相连的整片同色区域擦为空豆"
+                >
+                  <span>区域连擦：{contiguousErase ? '开' : '关'}</span>
+                </button>
+              )}
+
+              {activeTool === 'fill' && (
+                <button
+                  type="button"
+                  onClick={() => setGlobalReplace(v => !v)}
+                  className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                    globalReplace
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
+                  }`}
+                  title="开启后点击某格会将整张图里相同的颜色全部替换掉"
+                >
+                  <span>整图替色：{globalReplace ? '开' : '关'}</span>
+                </button>
+              )}
+
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={onUndo}
+                  disabled={!canUndo}
+                  title="撤销上一步 (Ctrl+Z)"
+                  aria-label="撤销"
+                  className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  <span>撤销</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRedo}
+                  disabled={!canRedo}
+                  title="重做 (Ctrl+Y)"
+                  aria-label="重做"
+                  className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                  <span>重做</span>
+                </button>
+                {canResetEdits && (
+                  <button
+                    type="button"
+                    onClick={onResetEdits}
+                    title="还原为刚生成的初始图纸"
+                    className={`${btn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>还原</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Mobile quick reset pill when edited */}
+          {editable && canResetEdits && (
+            <button
+              type="button"
+              onClick={onResetEdits}
+              title="还原为刚生成的初始图纸"
+              className={`${btn} lg:hidden border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>还原</span>
+            </button>
+          )}
+
+          {/* View & Zoom controls (always accessible at top) */}
+          <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
+              className={`${btn} bg-gray-100 hover:bg-gray-200`}
+              aria-label="缩小"
+            >
+              −
+            </button>
+            <span className="min-w-[2.5rem] text-center font-mono text-xs sm:text-sm text-gray-600">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
+              className={`${btn} bg-gray-100 hover:bg-gray-200`}
+              aria-label="放大"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              onClick={fitToContainer}
+              className={`${btn} bg-gray-100 text-gray-700 hover:bg-gray-200`}
+            >
+              适应
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGrid(g => !g)}
+              className={`${btn} ${showGrid ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
+              title="显示/隐藏网格线"
+            >
+              <Grid3X3 className="h-3.5 w-3.5" />
+              <span>网格</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCodes(c => !c)}
+              className={`${btn} ${showCodes ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
+              title="显示/隐藏格子内的色号文字"
+            >
+              <Type className="h-3.5 w-3.5" />
+              <span>色号</span>
+            </button>
+            {!isFullscreen && (
+              <button
+                type="button"
+                onClick={() => setIsFullscreen(true)}
+                className={`${btn} border border-pink-200 bg-pink-50/80 text-pink-700 hover:bg-pink-100`}
+                title="全屏查看与精修图纸"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                <span>全屏</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop contextual guidance / quick toast banner */}
+        {editable && (toastTip || toolHint) && (
+          <div className="hidden lg:flex items-center justify-between gap-2 rounded-lg border border-pink-100 bg-pink-50/70 px-3 py-1.5 text-xs text-pink-800">
+            <span>{toastTip || toolHint}</span>
+          </div>
+        )}
+
+        {/* Desktop collapsible color picker drawer (kept inside sticky header) */}
+        {editable && pickerOpen && (
+          <div className="hidden lg:block rounded-xl border border-gray-200 bg-gray-50/95 p-3 shadow-inner">
+            {renderPickerContent(false)}
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable & Zoomable Bead Canvas */}
+      <div
+        ref={canvasBoxRef}
+        className={isFullscreen ? 'flex-1 min-h-0 p-2 flex flex-col' : ''}
+        onPointerDownCapture={() => {
+          if (pickerOpen && typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setPickerOpen(false);
+          }
+        }}
+      >
+        <div
+          ref={wrapRefCb}
+          className={`overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 bg-white select-none shadow-inner ${canvasCursor} ${
+            isFullscreen ? 'flex-1 min-h-0' : ''
+          }`}
+          style={isFullscreen ? { touchAction: 'none' } : { maxHeight: '65vh', touchAction: 'none' }}
+        >
+          <div
+            className="mx-auto"
+            style={{
+              width: (pattern.metadata.width * CELL_SIZE + previewRulerSize * 2) * zoom,
+              height: (pattern.metadata.height * CELL_SIZE + previewRulerSize * 2) * zoom,
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              onClick={handleLegacyClick}
+              style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {!isFullscreen && (
+        <p className={`text-center sm:text-right text-[11px] sm:text-xs text-gray-400 ${editable ? 'pb-16 lg:pb-0' : ''}`}>
+          {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指/滚轮缩放 ·{' '}
+          {editable && activeTool !== 'pan' ? '当前为编辑模式（切回「拖拽」可单指滑动平移）' : '拖拽移动画布'}
+        </p>
+      )}
+
+      {/* Mobile (<1024px) Bottom Floating Tool Dock & Upward Color Picker Sheet */}
+      {showMobileDock && (
+        <div
+          data-testid="mobile-editor-dock"
+          className={
+            isFullscreen
+              ? 'lg:hidden shrink-0 border-t border-gray-200 bg-white/95 backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+              : 'lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-gray-200/90 bg-white/95 shadow-[0_-6px_24px_rgba(15,23,42,0.10)] backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+          }
+        >
+          {/* Upward-expanding compact color picker sheet */}
+          {pickerOpen && (
+            <div
+              data-testid="mobile-color-sheet"
+              className="border-b border-gray-200 bg-gray-50/98 px-2.5 py-2.5 shadow-inner"
+            >
+              {renderPickerContent(true)}
+            </div>
+          )}
+
+          {/* Contextual sub-mode pill or toast tip right above the thumb dock */}
+          {(toastTip || activeTool === 'eraser' || activeTool === 'fill') && (
+            <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-pink-50/70 px-3 py-1 text-[11px] text-pink-800">
+              <span className="truncate">
+                {toastTip ||
+                  (activeTool === 'eraser'
+                    ? contiguousErase
+                      ? '橡皮：点击整片同色连擦'
+                      : '橡皮：单格或滑动擦除'
+                    : globalReplace
+                      ? `填充：点击整图替换为 ${activeColor?.code ?? ''}`
+                      : `填充：点击相连区域填为 ${activeColor?.code ?? ''}`)}
+              </span>
+              {activeTool === 'eraser' && (
+                <button
+                  type="button"
+                  onClick={() => setContiguousErase(v => !v)}
+                  className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    contiguousErase
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-pink-200 bg-white text-gray-700'
+                  }`}
+                >
+                  区域连擦：{contiguousErase ? '开' : '关'}
+                </button>
+              )}
+              {activeTool === 'fill' && (
+                <button
+                  type="button"
+                  onClick={() => setGlobalReplace(v => !v)}
+                  className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    globalReplace
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                      : 'border-pink-200 bg-white text-gray-700'
+                  }`}
+                >
+                  整图替色：{globalReplace ? '开' : '关'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Thumb-zone single-row dock: 5 tools + active color pill + undo/redo */}
+          <div className="mx-auto flex max-w-xl items-center justify-between gap-1 px-2 pt-1.5">
+            <div className="flex items-center gap-0.5 rounded-xl bg-gray-100 p-0.5">
+              {editorTools.map(item => {
                 const Icon = item.icon;
                 const active = activeTool === item.id;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    title={item.title}
+                    aria-label={item.label}
                     onClick={() => selectTool(item.id)}
-                    className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition ${
+                    className={`flex flex-col items-center justify-center rounded-lg px-2 py-1 min-w-[40px] transition ${
                       active
                         ? 'bg-pink-500 text-white shadow-sm'
-                        : 'text-gray-700 hover:bg-white/80'
+                        : 'text-gray-700 active:bg-white'
                     }`}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{item.label}</span>
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="mt-0.5 text-[10px] leading-none font-medium">{item.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Active color swatch pill -> toggles dual-scope palette drawer */}
+            {/* Active color swatch pill -> expands sheet upward */}
             {activeColor && (
               <button
                 type="button"
+                aria-label="展开或收起选色板"
                 onClick={() => setPickerOpen(o => !o)}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs sm:text-sm font-medium shadow-sm transition ${
+                className={`inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-semibold shadow-sm transition ${
                   pickerOpen
                     ? 'border-pink-400 bg-pink-50 text-pink-800'
-                    : 'border-gray-200 bg-white text-gray-800 hover:border-pink-300'
+                    : 'border-gray-200 bg-white text-gray-800'
                 }`}
-                title="点击展开或收起选色板"
               >
                 <span
-                  className="h-5 w-5 shrink-0 rounded-md border border-black/15 shadow-inner"
+                  className="h-5 w-5 shrink-0 rounded-md border border-black/15"
                   style={{ backgroundColor: activeColor.hex }}
                 />
-                <span className="font-semibold">{activeColor.code}</span>
-                <ChevronDown className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
+                <span>{activeColor.code}</span>
+                <ChevronUp className={`h-3.5 w-3.5 text-gray-500 transition-transform ${pickerOpen ? 'rotate-180' : ''}`} />
               </button>
             )}
 
-            {/* Tool-specific contextual toggle */}
-            {activeTool === 'eraser' && (
-              <button
-                type="button"
-                onClick={() => setContiguousErase(v => !v)}
-                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
-                  contiguousErase
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
-                }`}
-                title="开启后点击一下即可把相连的整片同色区域擦为空豆"
-              >
-                <span>区域连擦：{contiguousErase ? '开' : '关'}</span>
-              </button>
-            )}
-
-            {activeTool === 'fill' && (
-              <button
-                type="button"
-                onClick={() => setGlobalReplace(v => !v)}
-                className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
-                  globalReplace
-                    ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                    : 'border-gray-200 bg-white text-gray-600 hover:border-emerald-300'
-                }`}
-                title="开启后点击某格会将整张图里相同的颜色全部替换掉"
-              >
-                <span>整图替色：{globalReplace ? '开' : '关'}</span>
-              </button>
-            )}
-
-            {/* Undo / Redo / Reset */}
-            <div className="inline-flex items-center gap-1">
+            {/* Undo & Redo */}
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={onUndo}
                 disabled={!canUndo}
-                title="撤销上一步 (Ctrl+Z)"
                 aria-label="撤销"
-                className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+                className="inline-flex h-10 w-9 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-700 active:bg-gray-100 disabled:opacity-35"
               >
-                <Undo2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">撤销</span>
+                <Undo2 className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={onRedo}
                 disabled={!canRedo}
-                title="重做 (Ctrl+Y)"
                 aria-label="重做"
-                className={`${btn} border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40`}
+                className="inline-flex h-10 w-9 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-700 active:bg-gray-100 disabled:opacity-35"
               >
-                <Redo2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">重做</span>
-              </button>
-              {canResetEdits && (
-                <button
-                  type="button"
-                  onClick={onResetEdits}
-                  title="还原为刚生成的初始图纸"
-                  className={`${btn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>还原</span>
-                </button>
-              )}
-            </div>
-          </>
-        )}
-
-        {/* View & Zoom controls */}
-        <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={() => setZoom(z => Math.max(0.1, +(z - 0.25).toFixed(2)))}
-            className={`${btn} bg-gray-100 hover:bg-gray-200`}
-            aria-label="缩小"
-          >
-            −
-          </button>
-          <span className="min-w-[2.75rem] text-center font-mono text-xs sm:text-sm text-gray-600">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom(z => Math.min(5, +(z + 0.25).toFixed(2)))}
-            className={`${btn} bg-gray-100 hover:bg-gray-200`}
-            aria-label="放大"
-          >
-            +
-          </button>
-          <button
-            type="button"
-            onClick={fitToContainer}
-            className={`${btn} bg-gray-100 text-gray-700 hover:bg-gray-200`}
-          >
-            适应
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowGrid(g => !g)}
-            className={`${btn} ${showGrid ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
-            title="显示/隐藏网格线"
-          >
-            <Grid3X3 className="h-3.5 w-3.5" />
-            <span>网格</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowCodes(c => !c)}
-            className={`${btn} ${showCodes ? 'bg-pink-100 text-pink-700' : 'bg-gray-100 text-gray-600'}`}
-            title="显示/隐藏格子内的色号文字"
-          >
-            <Type className="h-3.5 w-3.5" />
-            <span>色号</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Contextual guidance / quick toast banner */}
-      {editable && (toastTip || toolHint) && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-pink-100 bg-pink-50/70 px-3 py-1.5 text-xs text-pink-800">
-          <span>{toastTip || toolHint}</span>
-        </div>
-      )}
-
-      {/* Collapsible Dual-Scope Color Picker Drawer */}
-      {editable && pickerOpen && (
-        <div className="rounded-xl border border-gray-200 bg-gray-50/90 p-2.5 sm:p-3 shadow-inner space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg bg-gray-200/80 p-0.5 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setPickerScope('used')}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  pickerScope === 'used' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
-                }`}
-              >
-                当前用色 ({usedColorItems.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setPickerScope('all')}
-                className={`rounded-md px-2.5 py-1 transition ${
-                  pickerScope === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
-                }`}
-              >
-                全部色板 ({availableColors.length})
+                <Redo2 className="h-4 w-4" />
               </button>
             </div>
-
-            <div className="flex flex-1 sm:flex-initial items-center gap-2 min-w-[180px]">
-              <button
-                type="button"
-                onClick={() => setPickerSort(s => (s === 'code' ? 'hue' : 'code'))}
-                className="shrink-0 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-pink-300"
-              >
-                {pickerSort === 'code' ? '色号排序' : '色相排序'}
-              </button>
-              <div className="relative flex-1 sm:w-44">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-                <input
-                  value={pickerSearch}
-                  onChange={e => setPickerSearch(e.target.value)}
-                  placeholder="搜色号 (如 H02)..."
-                  className="h-8 w-full rounded-lg border border-gray-200 bg-white pl-7 pr-2 text-xs outline-none focus:border-pink-400"
-                />
-              </div>
-            </div>
-          </div>
-
-          {pickerScope === 'all' && seriesTabs.length > 2 && (
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-xs">
-              {seriesTabs.map(ser => (
-                <button
-                  key={ser}
-                  type="button"
-                  onClick={() => setPickerSeries(ser)}
-                  className={`shrink-0 rounded-md border px-2 py-0.5 transition ${
-                    pickerSeries === ser
-                      ? 'border-pink-500 bg-pink-500 text-white'
-                      : 'border-gray-200 bg-white text-gray-600 hover:border-pink-300'
-                  }`}
-                >
-                  {ser === 'ALL' ? '全部' : ser}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="max-h-40 overflow-y-auto pr-0.5">
-            {displayedPickerColors.length === 0 ? (
-              <p className="py-4 text-center text-xs text-gray-400">未找到匹配的色号</p>
-            ) : (
-              <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 md:grid-cols-10 lg:grid-cols-12">
-                {displayedPickerColors.map(color => {
-                  const isSelected = activeColor?.id === color.id;
-                  return (
-                    <button
-                      key={color.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectedColorIdChange?.(color.id);
-                        if (activeTool === 'pan' || activeTool === 'eraser' || activeTool === 'eyedropper') {
-                          onActiveToolChange?.('brush');
-                        }
-                      }}
-                      title={`${color.code} ${color.name}`}
-                      style={{
-                        backgroundColor: color.hex,
-                        color: contrastText(color.rgb),
-                      }}
-                      className={`flex h-9 items-center justify-center rounded-lg border text-xs font-bold tracking-tight transition ${
-                        isSelected
-                          ? 'scale-[1.03] border-pink-500 ring-2 ring-pink-400 ring-offset-1'
-                          : 'border-black/15 hover:scale-[1.02]'
-                      }`}
-                    >
-                      {color.code}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
       )}
-
-      {/* Scrollable & Zoomable Bead Canvas */}
-      <div
-        ref={wrapRefCb}
-        className={`overflow-auto rounded-xl sm:rounded-2xl border border-pink-200 bg-white select-none shadow-inner ${canvasCursor}`}
-        style={{ maxHeight: '65vh', touchAction: 'none' }}
-      >
-        <div
-          style={{
-            width: (pattern.metadata.width * CELL_SIZE + previewRulerSize * 2) * zoom,
-            height: (pattern.metadata.height * CELL_SIZE + previewRulerSize * 2) * zoom,
-          }}
-        >
-          <canvas
-            ref={canvasRef}
-            onClick={handleLegacyClick}
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'top left' }}
-          />
-        </div>
-      </div>
-
-      <p className="text-center sm:text-right text-[11px] sm:text-xs text-gray-400">
-        {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指/滚轮缩放 ·{' '}
-        {editable && activeTool !== 'pan' ? '当前为编辑模式（切回「拖拽」可单指滑动平移）' : '拖拽移动画布'}
-      </p>
     </div>
   );
 }

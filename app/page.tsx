@@ -30,6 +30,7 @@ import PatternPreview, { type EditorTool } from '@/components/PatternPreview';
 import BeadUsageList from '@/components/BeadUsageList';
 import ExportPanel from '@/components/ExportPanel';
 import StartupNotice from '@/components/StartupNotice';
+import AndroidUpdateChecker from '@/components/AndroidUpdateChecker';
 import ColorCodeHighlight from '@/components/ColorCodeHighlight';
 import { CREATIVE_MODE_SETTINGS, type CreativeMode } from '@/lib/engine/creative-mode';
 
@@ -656,13 +657,16 @@ export default function Home() {
               <p>作者QQ：3415388638</p>
             </div>
           </div>
-          {pattern && (
-            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs sm:text-sm text-gray-600">
-              <span>颜色：<b>{colorCount}</b> 种</span>
-              <span>尺寸：<b>{pattern.metadata.width}×{pattern.metadata.height}</b> 颗</span>
-              <span>有效颗数：<b>{(activeBeadCount ?? 0).toLocaleString()}</b> 颗</span>
-            </div>
-          )}
+          <div className="flex flex-col items-start sm:items-end gap-1.5">
+            <AndroidUpdateChecker />
+            {pattern && (
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-xs sm:text-sm text-gray-600">
+                <span>颜色：<b>{colorCount}</b> 种</span>
+                <span>尺寸：<b>{pattern.metadata.width}×{pattern.metadata.height}</b> 颗</span>
+                <span>有效颗数：<b>{(activeBeadCount ?? 0).toLocaleString()}</b> 颗</span>
+              </div>
+            )}
+          </div>
         </header>
 
         {workMode === 'highlight' && (
