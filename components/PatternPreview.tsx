@@ -34,6 +34,7 @@ import {
   paintCellsBatch,
   replaceColorById,
   replaceColorGlobally,
+  resolveEditorShortcutTool,
 } from '@/lib/engine/pattern-editor';
 import {
   computeRulerSize,
@@ -175,6 +176,7 @@ export default function PatternPreview({
   const [replaceTargetSearch, setReplaceTargetSearch] = useState('');
   const [replaceLocate, setReplaceLocate] = useState(false);
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [altHeld, setAltHeld] = useState(false);
   const [toastTip, setToastTip] = useState<string>('');
 
   const availableColors = useMemo(
@@ -316,12 +318,50 @@ export default function PatternPreview({
     return () => window.clearTimeout(timer);
   }, [toastTip]);
 
-  // Keyboard shortcuts: Escape to exit fullscreen; Ctrl/Cmd+Z, Ctrl/Cmd+Y / Ctrl+Shift+Z, Spacebar temporary pan
+  // Keep fresh state in a ref so native pointer/touch/keyboard handlers never suffer stale closures or lag behind rapid key+mouse actions
+  const latestRef = useRef({
+    pattern,
+    editable,
+    activeTool,
+    activeColorId: activeColor?.id ?? '',
+    pixelPerfect,
+    contiguousErase,
+    globalReplace,
+    spaceHeld,
+    altHeld,
+    zoom,
+    colorMap,
+    onPatternChange,
+    onStrokeStart,
+    onStrokeEnd,
+    onSelectedColorIdChange,
+    onActiveToolChange,
+    onCellClick,
+    showQuickTip,
+  });
+
+  // Desktop keyboard shortcuts:
+  // - Escape: exit fullscreen
+  // - Ctrl/Cmd+Z, Ctrl/Cmd+Y / Ctrl+Shift+Z: undo / redo
+  // - Hold Space: synchronous temporary pan (prevents page scroll & accidental button activation)
+  // - Hold Alt: temporary eyedropper without leaving current tool
+  // - H/1 (pan), B/2 (brush), G/3 (fill), E/4 (eraser), I/5 (eyedropper)
   useEffect(() => {
     const isTypingTarget = (el: EventTarget | null) => {
       if (!(el instanceof HTMLElement)) return false;
       const tag = el.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
+    const resetModifierHolds = () => {
+      if (latestRef.current.spaceHeld) {
+        latestRef.current.spaceHeld = false;
+        setSpaceHeld(false);
+      }
+      if (latestRef.current.altHeld) {
+        latestRef.current.altHeld = false;
+        setAltHeld(false);
+      }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -331,26 +371,85 @@ export default function PatternPreview({
         return;
       }
       if (!editable || isTypingTarget(e.target)) return;
-      if (e.code === 'Space') {
-        setSpaceHeld(true);
+
+      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Prevent browser page-down scroll and prevent Space from re-clicking focused toolbar buttons (e.g. Pixel-Perfect toggle)
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLButtonElement) {
+          document.activeElement.blur();
+        }
+        if (!latestRef.current.spaceHeld) {
+          latestRef.current.spaceHeld = true;
+          setSpaceHeld(true);
+        }
+        return;
       }
+
+      if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.ctrlKey && !e.metaKey) {
+        if (!latestRef.current.altHeld) {
+          latestRef.current.altHeld = true;
+          setAltHeld(true);
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) onRedo?.();
         else onUndo?.();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         onRedo?.();
+        return;
+      }
+
+      // Desktop-only single-key tool shortcuts (ignored on mobile viewports <1024px)
+      if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+        const nextTool = resolveEditorShortcutTool(e);
+        if (nextTool) {
+          e.preventDefault();
+          if (document.activeElement instanceof HTMLButtonElement) {
+            document.activeElement.blur();
+          }
+          latestRef.current.onActiveToolChange?.(nextTool);
+          setReplaceOpen(false);
+          if (nextTool === 'brush' || nextTool === 'fill') {
+            setPickerOpen(true);
+          }
+        }
       }
     };
+
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') setSpaceHeld(false);
+      if (e.code === 'Space') {
+        if (latestRef.current.spaceHeld) {
+          e.preventDefault();
+          latestRef.current.spaceHeld = false;
+          setSpaceHeld(false);
+        }
+      } else if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        if (latestRef.current.altHeld) {
+          latestRef.current.altHeld = false;
+          setAltHeld(false);
+        }
+      }
     };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) resetModifierHolds();
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', resetModifierHolds);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', resetModifierHolds);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [editable, isFullscreen, onUndo, onRedo]);
 
@@ -431,47 +530,24 @@ export default function PatternPreview({
     });
   }, [pattern]);
 
-  // Keep fresh state in a ref so native pointer/touch handlers never suffer stale closures or break mid-stroke
-  const latestRef = useRef({
-    pattern,
-    editable,
-    activeTool,
-    activeColorId: activeColor?.id ?? '',
-    pixelPerfect,
-    contiguousErase,
-    globalReplace,
-    spaceHeld,
-    zoom,
-    colorMap,
-    onPatternChange,
-    onStrokeStart,
-    onStrokeEnd,
-    onSelectedColorIdChange,
-    onActiveToolChange,
-    onCellClick,
-    showQuickTip,
-  });
-
+  // Sync latestRef immediately after render while preserving synchronous spaceHeld/altHeld flags
   useEffect(() => {
-    latestRef.current = {
-      pattern,
-      editable,
-      activeTool,
-      activeColorId: activeColor?.id ?? '',
-      pixelPerfect,
-      contiguousErase,
-      globalReplace,
-      spaceHeld,
-      zoom,
-      colorMap,
-      onPatternChange,
-      onStrokeStart,
-      onStrokeEnd,
-      onSelectedColorIdChange,
-      onActiveToolChange,
-      onCellClick,
-      showQuickTip,
-    };
+    latestRef.current.pattern = pattern;
+    latestRef.current.editable = editable;
+    latestRef.current.activeTool = activeTool;
+    latestRef.current.activeColorId = activeColor?.id ?? '';
+    latestRef.current.pixelPerfect = pixelPerfect;
+    latestRef.current.contiguousErase = contiguousErase;
+    latestRef.current.globalReplace = globalReplace;
+    latestRef.current.zoom = zoom;
+    latestRef.current.colorMap = colorMap;
+    latestRef.current.onPatternChange = onPatternChange;
+    latestRef.current.onStrokeStart = onStrokeStart;
+    latestRef.current.onStrokeEnd = onStrokeEnd;
+    latestRef.current.onSelectedColorIdChange = onSelectedColorIdChange;
+    latestRef.current.onActiveToolChange = onActiveToolChange;
+    latestRef.current.onCellClick = onCellClick;
+    latestRef.current.showQuickTip = showQuickTip;
   });
 
   const clientToCell = useCallback((clientX: number, clientY: number): [number, number] | null => {
@@ -667,8 +743,11 @@ export default function PatternPreview({
       };
 
       const onMouseDown = (e: MouseEvent) => {
-        // Middle mouse or Spacebar always pans
+        // Middle mouse or Spacebar always pans immediately (preventDefault stops native text/image selection drag)
         if (e.button === 1 || (e.button === 0 && (!latestRef.current.editable || latestRef.current.activeTool === 'pan' || latestRef.current.spaceHeld))) {
+          if (e.button === 1 || latestRef.current.spaceHeld) {
+            e.preventDefault();
+          }
           dragState.current = {
             mode: 'pan',
             startX: e.clientX,
@@ -683,6 +762,24 @@ export default function PatternPreview({
         }
 
         if (e.button !== 0) return;
+
+        // Hold Alt on desktop for instant temporary eyedropper without switching away from the active tool
+        if (latestRef.current.editable && (e.altKey || latestRef.current.altHeld)) {
+          const cell = clientToCell(e.clientX, e.clientY);
+          if (cell) {
+            e.preventDefault();
+            const pat = latestRef.current.pattern;
+            const target = pat?.cells[cell[0]]?.[cell[1]];
+            if (target && !target.isEmpty && target.colorId) {
+              const picked = latestRef.current.colorMap.get(target.colorId);
+              latestRef.current.onSelectedColorIdChange?.(target.colorId);
+              latestRef.current.showQuickTip(`已吸取色号 ${picked?.code ?? target.colorId}`);
+            } else {
+              latestRef.current.showQuickTip('当前为空豆格');
+            }
+          }
+          return;
+        }
 
         if (isContinuousStrokeTool()) {
           const cell = clientToCell(e.clientX, e.clientY);
@@ -1112,17 +1209,19 @@ export default function PatternPreview({
   const canvasCursor =
     !editable || activeTool === 'pan' || spaceHeld
       ? 'cursor-grab active:cursor-grabbing'
-      : 'cursor-crosshair';
+      : altHeld
+        ? 'cursor-copy'
+        : 'cursor-crosshair';
 
   const toolHint =
     activeTool === 'brush'
       ? pixelPerfect
-        ? `像素完美画笔（${activeColor?.code ?? '未选色'}）：滑动斜线自动消除多余拐角豆，轻松补 1 格细描边 · 按住空格可临时平移`
-        : `自由画笔（${activeColor?.code ?? '未选色'}）：点击或按住拖动涂改格子颜色 · 按住空格可临时平移`
+        ? `像素完美画笔（${activeColor?.code ?? '未选色'}）：滑动斜线自动消除多余拐角豆，轻松补 1 格细描边 · 按住空格临时平移 · 按住 Alt 临时吸色`
+        : `自由画笔（${activeColor?.code ?? '未选色'}）：点击或按住拖动涂改格子颜色 · 按住空格临时平移 · 按住 Alt 临时吸色`
       : activeTool === 'fill'
         ? globalReplace
-          ? `整图替色：点击画布上任意颜色，将全图该色号一键替换为 ${activeColor?.code ?? ''}`
-          : `区域填充：点击画布将相连同色区域（或相连空白区）填充为 ${activeColor?.code ?? ''}`
+          ? `整图替色：点击画布上任意颜色，将全图该色号一键替换为 ${activeColor?.code ?? ''} · 按住 Alt 临时吸色`
+          : `区域填充：点击画布将相连同色区域（或相连空白区）填充为 ${activeColor?.code ?? ''} · 按住 Alt 临时吸色`
         : activeTool === 'eraser'
           ? contiguousErase
             ? '橡皮（区域连擦）：点击画布一键擦除整块相连的同色豆（适合清除轮廓内封闭纯色底）'
@@ -1132,11 +1231,11 @@ export default function PatternPreview({
             : '';
 
   const editorTools = [
-    { id: 'pan', label: '拖拽', icon: Hand, title: '拖拽移动画布 / 双指缩放' },
-    { id: 'brush', label: '画笔', icon: Paintbrush, title: '点击或按住连续涂抹改色' },
-    { id: 'fill', label: '填充', icon: PaintBucket, title: '同色连通填充或整图批量替色' },
-    { id: 'eraser', label: '橡皮', icon: Eraser, title: '擦除为空豆（支持区域连擦）' },
-    { id: 'eyedropper', label: '取色', icon: Pipette, title: '吸取画布上格子的颜色' },
+    { id: 'pan', label: '拖拽', keyHint: 'H', digitHint: '1', icon: Hand, title: '拖拽移动画布 (快捷键 H / 1，或按住空格临时平移)' },
+    { id: 'brush', label: '画笔', keyHint: 'B', digitHint: '2', icon: Paintbrush, title: '点击或按住连续涂抹改色 (快捷键 B / 2)' },
+    { id: 'fill', label: '填充', keyHint: 'G', digitHint: '3', icon: PaintBucket, title: '同色连通填充或整图批量替色 (快捷键 G / 3)' },
+    { id: 'eraser', label: '橡皮', keyHint: 'E', digitHint: '4', icon: Eraser, title: '擦除为空豆，支持区域连擦 (快捷键 E / 4)' },
+    { id: 'eyedropper', label: '取色', keyHint: 'I', digitHint: '5', icon: Pipette, title: '吸取画布上格子的颜色 (快捷键 I / 5，或按住 Alt 临时吸色)' },
   ] as const;
 
   const showMobileDock = editable && (isFullscreen || canvasInView || replaceOpen);
@@ -1552,7 +1651,10 @@ export default function PatternPreview({
                       key={item.id}
                       type="button"
                       title={item.title}
-                      onClick={() => selectTool(item.id)}
+                      onClick={e => {
+                        e.currentTarget.blur();
+                        selectTool(item.id);
+                      }}
                       className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-xs sm:text-sm font-medium transition ${
                         active
                           ? 'bg-pink-500 text-white shadow-sm'
@@ -1561,6 +1663,13 @@ export default function PatternPreview({
                     >
                       <Icon className="h-3.5 w-3.5 shrink-0" />
                       <span>{item.label}</span>
+                      <kbd
+                        className={`hidden xl:inline-block rounded px-1 text-[10px] font-mono leading-4 ${
+                          active ? 'bg-white/20 text-white/95' : 'bg-gray-200/80 text-gray-500'
+                        }`}
+                      >
+                        {item.keyHint}/{item.digitHint}
+                      </kbd>
                     </button>
                   );
                 })}
@@ -1606,7 +1715,10 @@ export default function PatternPreview({
               {activeTool === 'brush' && (
                 <button
                   type="button"
-                  onClick={() => setPixelPerfect(v => !v)}
+                  onClick={e => {
+                    e.currentTarget.blur();
+                    setPixelPerfect(v => !v);
+                  }}
                   className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
                     pixelPerfect
                       ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
@@ -1621,7 +1733,10 @@ export default function PatternPreview({
               {activeTool === 'eraser' && (
                 <button
                   type="button"
-                  onClick={() => setContiguousErase(v => !v)}
+                  onClick={e => {
+                    e.currentTarget.blur();
+                    setContiguousErase(v => !v);
+                  }}
                   className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
                     contiguousErase
                       ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
@@ -1636,7 +1751,10 @@ export default function PatternPreview({
               {activeTool === 'fill' && (
                 <button
                   type="button"
-                  onClick={() => setGlobalReplace(v => !v)}
+                  onClick={e => {
+                    e.currentTarget.blur();
+                    setGlobalReplace(v => !v);
+                  }}
                   className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
                     globalReplace
                       ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
@@ -1859,6 +1977,9 @@ export default function PatternPreview({
         <p className={`text-center sm:text-right text-[11px] sm:text-xs text-gray-400 ${editable ? 'pb-16 lg:pb-0' : ''}`}>
           {pattern.metadata.width}×{pattern.metadata.height} 颗 · 双指/滚轮缩放 ·{' '}
           {editable && activeTool !== 'pan' ? '当前为编辑模式（切回「拖拽」可单指滑动平移）' : '拖拽移动画布'}
+          {editable && (
+            <span className="hidden lg:inline"> · 快捷键：H/1 拖拽 · B/2 画笔 · G/3 填充 · E/4 橡皮 · I/5 取色 · 空格平移 · Alt 吸色</span>
+          )}
         </p>
       )}
 

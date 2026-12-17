@@ -12,6 +12,7 @@ import {
   remapPatternToPalette,
   replaceColorById,
   replaceColorGlobally,
+  resolveEditorShortcutTool,
 } from './pattern-editor';
 
 function makePattern(grid: string[][]): BeadPattern {
@@ -184,5 +185,30 @@ describe('pattern-editor', () => {
     ];
     const nearest = findNearestColors(pal[0], pal, 2);
     expect(nearest.map(c => c.id)).toEqual(['r2', 'o1']);
+  });
+
+  it('resolves desktop dual-track letter + digit shortcuts and ignores modifier combos', () => {
+    expect(resolveEditorShortcutTool({ code: 'KeyH' })).toBe('pan');
+    expect(resolveEditorShortcutTool({ code: 'Digit1' })).toBe('pan');
+    expect(resolveEditorShortcutTool({ code: 'Numpad1' })).toBe('pan');
+
+    expect(resolveEditorShortcutTool({ code: 'KeyB' })).toBe('brush');
+    expect(resolveEditorShortcutTool({ code: 'Digit2' })).toBe('brush');
+
+    expect(resolveEditorShortcutTool({ code: 'KeyG' })).toBe('fill');
+    expect(resolveEditorShortcutTool({ code: 'Digit3' })).toBe('fill');
+
+    expect(resolveEditorShortcutTool({ code: 'KeyE' })).toBe('eraser');
+    expect(resolveEditorShortcutTool({ code: 'Digit4' })).toBe('eraser');
+
+    expect(resolveEditorShortcutTool({ code: 'KeyI' })).toBe('eyedropper');
+    expect(resolveEditorShortcutTool({ code: 'Digit5' })).toBe('eyedropper');
+
+    // Modifiers or unrelated keys must not trigger tool switching
+    expect(resolveEditorShortcutTool({ code: 'KeyB', ctrlKey: true })).toBeNull();
+    expect(resolveEditorShortcutTool({ code: 'KeyG', metaKey: true })).toBeNull();
+    expect(resolveEditorShortcutTool({ code: 'Digit2', altKey: true })).toBeNull();
+    expect(resolveEditorShortcutTool({ code: 'KeyE', shiftKey: true })).toBeNull();
+    expect(resolveEditorShortcutTool({ code: 'KeyQ' })).toBeNull();
   });
 });

@@ -380,3 +380,41 @@ export function findNearestColors(
     .slice(0, Math.max(0, limit))
     .map(item => item.color);
 }
+
+export type EditorShortcutTool = 'pan' | 'brush' | 'fill' | 'eraser' | 'eyedropper';
+
+const SHORTCUT_CODE_MAP: Readonly<Record<string, EditorShortcutTool>> = {
+  KeyH: 'pan',
+  Digit1: 'pan',
+  Numpad1: 'pan',
+  KeyB: 'brush',
+  Digit2: 'brush',
+  Numpad2: 'brush',
+  KeyG: 'fill',
+  Digit3: 'fill',
+  Numpad3: 'fill',
+  KeyE: 'eraser',
+  Digit4: 'eraser',
+  Numpad4: 'eraser',
+  KeyI: 'eyedropper',
+  Digit5: 'eyedropper',
+  Numpad5: 'eyedropper',
+};
+
+/**
+ * Map a physical KeyboardEvent (`code`) to an editor tool for desktop dual-track shortcuts:
+ * - Industry-standard letter keys: H (pan), B (brush), G (fill), E (eraser), I (eyedropper)
+ * - Toolbar-order digit keys: 1..5 (and Numpad1..5)
+ * Uses physical `code` so shortcuts keep working even when Chinese IME is active.
+ */
+export function resolveEditorShortcutTool(event: {
+  code?: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}): EditorShortcutTool | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  if (!event.code) return null;
+  return SHORTCUT_CODE_MAP[event.code] ?? null;
+}

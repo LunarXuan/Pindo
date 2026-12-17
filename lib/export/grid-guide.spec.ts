@@ -5,6 +5,7 @@ import {
   drawCoordinateRulers,
   drawExportHeaderBar,
   drawMajorSubGridLines,
+  formatBatchHighlightEntryName,
   formatExportHeaderSummary,
   getGridLineMetrics,
   sanitizeFilenameSegment,
@@ -239,5 +240,58 @@ describe('export header bar formatting and rendering', () => {
     expect(narrow.texts).toHaveLength(2);
     expect(narrow.texts[0].text.endsWith('…')).toBe(true);
     expect(narrow.texts[1].text).toBe('104×104 25色 7716颗');
+  });
+
+  it('formats highlight header labels and 01-N / title-01-N batch highlight filenames', () => {
+    expect(
+      formatExportHeaderSummary({
+        title: '小猫-01',
+        width: 35,
+        height: 35,
+        colorCount: 1,
+        beadCount: 85,
+        highlightLabel: '高亮A01',
+      }),
+    ).toEqual({
+      title: '小猫-01',
+      stats: '35×35 高亮A01 85颗',
+      fullText: '小猫-01 35×35 高亮A01 85颗',
+    });
+
+    // Without custom title: 01.png .. 20.png
+    expect(formatBatchHighlightEntryName(0, 20)).toEqual({
+      seq: '01',
+      displayTitle: '01',
+      fileName: '01.png',
+    });
+    expect(formatBatchHighlightEntryName(19, 20, '   ')).toEqual({
+      seq: '20',
+      displayTitle: '20',
+      fileName: '20.png',
+    });
+
+    // With custom title "小猫": 小猫-01.png .. 小猫-20.png
+    expect(formatBatchHighlightEntryName(0, 20, '小猫')).toEqual({
+      seq: '01',
+      displayTitle: '小猫-01',
+      fileName: '小猫-01.png',
+    });
+    expect(formatBatchHighlightEntryName(11, 20, '  小猫 / A*  ')).toEqual({
+      seq: '12',
+      displayTitle: '小猫 / A*-12',
+      fileName: '小猫-A-12.png',
+    });
+
+    // >= 100 colors automatically pads to 3 digits
+    expect(formatBatchHighlightEntryName(0, 105, '大图')).toEqual({
+      seq: '001',
+      displayTitle: '大图-001',
+      fileName: '大图-001.png',
+    });
+    expect(formatBatchHighlightEntryName(104, 105)).toEqual({
+      seq: '105',
+      displayTitle: '105',
+      fileName: '105.png',
+    });
   });
 });

@@ -309,6 +309,8 @@ export interface ExportHeaderSummaryInput {
   height: number;
   colorCount: number;
   beadCount: number;
+  /** Optional highlight descriptor shown instead of total color count, e.g. "高亮A01" or "高亮2色". */
+  highlightLabel?: string;
 }
 
 export interface ExportHeaderSummary {
@@ -321,7 +323,10 @@ export function formatExportHeaderSummary(
   input: ExportHeaderSummaryInput,
 ): ExportHeaderSummary {
   const cleanTitle = (input.title ?? '').trim().replace(/\s+/g, ' ');
-  const stats = `${input.width}×${input.height} ${input.colorCount}色 ${input.beadCount}颗`;
+  const colorSegment = input.highlightLabel?.trim()
+    ? input.highlightLabel.trim()
+    : `${input.colorCount}色`;
+  const stats = `${input.width}×${input.height} ${colorSegment} ${input.beadCount}颗`;
   return {
     title: cleanTitle,
     stats,
@@ -336,6 +341,31 @@ export function sanitizeFilenameSegment(title?: string): string {
     .replace(/\s+/g, '-')
     .slice(0, 40)
     .replace(/^-+|-+$/g, '');
+}
+
+export interface BatchHighlightEntryName {
+  seq: string;
+  displayTitle: string;
+  fileName: string;
+}
+
+/**
+ * Format 1-based zero-padded sequence names for per-color highlight batch export.
+ * - Without title: "01.png", "02.png", ..., "20.png" (3 digits when total >= 100)
+ * - With title "xx": "xx-01.png", "xx-02.png", ..., "xx-20.png"
+ */
+export function formatBatchHighlightEntryName(
+  index: number,
+  total: number,
+  title?: string,
+): BatchHighlightEntryName {
+  const padLen = Math.max(2, String(Math.max(1, total)).length);
+  const seq = String(Math.max(1, index + 1)).padStart(padLen, '0');
+  const cleanTitle = (title ?? '').trim().replace(/\s+/g, ' ');
+  const safeTitle = sanitizeFilenameSegment(title);
+  const displayTitle = cleanTitle ? `${cleanTitle}-${seq}` : seq;
+  const fileName = safeTitle ? `${safeTitle}-${seq}.png` : `${seq}.png`;
+  return { seq, displayTitle, fileName };
 }
 
 export interface ExportHeaderDrawOptions extends ExportHeaderSummaryInput {

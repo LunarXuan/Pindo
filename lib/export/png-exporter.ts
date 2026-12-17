@@ -25,6 +25,7 @@ export async function renderPatternToCanvas(
   onProgress?: (pct: number) => void,
   showRuler: boolean = true,
   title?: string,
+  highlightedColorIds?: ReadonlySet<string>,
 ): Promise<HTMLCanvasElement> {
   const { width, height } = pattern.metadata;
   const extraWidthCells = showRuler ? 3 : 1;
@@ -41,8 +42,19 @@ export async function renderPatternToCanvas(
   const colorMap = new Map(palette.map(c => [c.id, c]));
 
   // Collect used colors & active bead count for header + legend
-  const usedColors = getUsedColorUsage(pattern, colorMap);
-  const totalBeadCount = usedColors.reduce((sum, item) => sum + item.count, 0);
+  const allUsedColors = getUsedColorUsage(pattern, colorMap);
+  const hasHighlight = Boolean(highlightedColorIds && highlightedColorIds.size > 0);
+  const activeHighlightedColors = hasHighlight
+    ? allUsedColors.filter(item => highlightedColorIds!.has(item.color.id))
+    : allUsedColors;
+  const effectiveHighlight = hasHighlight && activeHighlightedColors.length > 0;
+  const legendColors = effectiveHighlight ? activeHighlightedColors : allUsedColors;
+  const totalBeadCount = legendColors.reduce((sum, item) => sum + item.count, 0);
+  const highlightLabel = effectiveHighlight
+    ? activeHighlightedColors.length === 1
+      ? `高亮${activeHighlightedColors[0].color.code}`
+      : `高亮${activeHighlightedColors.length}色`
+    : undefined;
 
   // Layout dimensions
   const headerH = Math.max(44, Math.round(cellSize * 1.18));
@@ -53,8 +65,8 @@ export async function renderPatternToCanvas(
   const frameW = gridW + rulerSize * 2;
   const frameH = gridH + rulerSize * 2;
   const totalW = frameW + borderW * 2;
-  const legendLayout = getLegendLayout(usedColors, totalW, borderW, cellSize);
-  const legendH = usedColors.length > 0 ? legendLayout.height : 0;
+  const legendLayout = getLegendLayout(legendColors, totalW, borderW, cellSize);
+  const legendH = legendColors.length > 0 ? legendLayout.height : 0;
   const totalH = headerH + frameH + borderW * 2 + legendH;
 
   const canvas = document.createElement('canvas');
@@ -66,7 +78,7 @@ export async function renderPatternToCanvas(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, totalW, totalH);
 
-  // Top title + summary bar (e.g. "xxx 104×104 25色 7716颗")
+  // Top title + summary bar (e.g. "xxx 104×104 25色 7716颗" or "xxx-01 35×35 高亮A01 85颗")
   drawExportHeaderBar(ctx, {
     totalW,
     borderW,
@@ -75,8 +87,9 @@ export async function renderPatternToCanvas(
     title,
     width,
     height,
-    colorCount: usedColors.length,
+    colorCount: legendColors.length,
     beadCount: totalBeadCount,
+    highlightLabel,
   });
 
   const font = `${Math.max(8, cellSize * 0.35)}px monospace`;
@@ -106,6 +119,10 @@ export async function renderPatternToCanvas(
         if (cell.isEmpty) {
           ctx.fillStyle = '#F8FAFC';
           ctx.fillRect(px, py, cellSize, cellSize);
+          if (effectiveHighlight) {
+            ctx.fillStyle = 'rgba(10, 14, 22, 0.35)';
+            ctx.fillRect(px, py, cellSize, cellSize);
+          }
           if (showGrid) {
             ctx.strokeStyle = 'rgba(15,23,42,0.12)';
             ctx.lineWidth = gridMetrics.cellLineWidth;
@@ -114,15 +131,28 @@ export async function renderPatternToCanvas(
           continue;
         }
         const color = colorMap.get(cell.colorId);
+        const isHighlighted = !effectiveHighlight || highlightedColorIds!.has(cell.colorId);
         ctx.fillStyle = color?.hex ?? '#FF00FF';
         ctx.fillRect(px, py, cellSize, cellSize);
+        if (!isHighlighted) {
+          ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+          ctx.fillRect(px, py, cellSize, cellSize);
+        }
         if (showGrid) {
-          ctx.strokeStyle = 'rgba(15,23,42,0.22)';
+          ctx.strokeStyle = isHighlighted ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.14)';
           ctx.lineWidth = gridMetrics.cellLineWidth;
           ctx.strokeRect(px, py, cellSize, cellSize);
         }
+        if (effectiveHighlight && isHighlighted) {
+          const inset = Math.max(1, Math.round(cellSize * 0.04));
+          ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+          ctx.lineWidth = Math.max(1.5, cellSize * 0.06);
+          ctx.strokeRect(px + inset, py + inset, cellSize - inset * 2, cellSize - inset * 2);
+        }
         if (showCodes && color && cellSize >= 16) {
-          ctx.fillStyle = luminance(color.rgb) > 0.5 ? '#000' : '#FFF';
+          ctx.fillStyle = isHighlighted
+            ? (luminance(color.rgb) > 0.5 ? '#000' : '#FFF')
+            : 'rgba(255,255,255,0.25)';
           ctx.font = font;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -157,8 +187,8 @@ export async function renderPatternToCanvas(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (let i = 0; i < usedColors.length; i++) {
-      const item = usedColors[i];
+    for (let i = 0; i < legendColors.length; i++) {
+      const item = legendColors[i];
       const col = i % legendLayout.columns;
       const row = Math.floor(i / legendLayout.columns);
       const x = borderW + legendLayout.gap + col * (legendLayout.chipW + legendLayout.gap);
